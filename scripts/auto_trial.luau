@@ -36,6 +36,8 @@ local CONFIG = {
 	VoltarParaIlha = true, -- ao terminar a trial, volta para onde o personagem estava antes
 	EsperaVoltar = 1.6, -- s depois de sair da trial antes de teleportar de volta (deixa o servidor terminar a saída)
 	TentativasVoltar = 4, -- quantas vezes tenta o TP de volta se o servidor puxar o personagem de novo
+	ManterEquipados = true, -- se o jogo desequipar os personagens (pets) ao entrar na trial, re-equipa sozinho
+	IntervaloEquip = 0.45, -- s entre checagens dos personagens equipados
 	Debug = true, -- logs no console
 }
 
@@ -43,6 +45,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -53,6 +56,7 @@ end
 
 local TrialEnter = ReplicatedStorage:FindFirstChild("TrialEnter") or ReplicatedStorage:WaitForChild("TrialEnter", 10)
 local TrialState = ReplicatedStorage:FindFirstChild("TrialState")
+local PetAction = ReplicatedStorage:FindFirstChild("PetAction") or ReplicatedStorage:WaitForChild("PetAction", 10)
 
 local estado = {
 	ligado = true,
@@ -84,6 +88,10 @@ local estado = {
 	ultimaPosSegura = nil, -- { cframe, world } última posição em pé (sólida) fora da área da trial
 	ultimoChecaPos = 0,
 	ultimoResgate = 0,
+	-- Manter personagens (pets) equipados durante a trial
+	equipSalvos = nil, -- lista de UIDs dos personagens equipados antes de entrar na trial
+	ultimaChecagemEquip = 0,
+	equipGuardAte = 0, -- até quando continuar conferindo depois de sair da trial
 }
 
 -- Recupera a posição salva antes da trial (persistida entre reloads do script)
@@ -96,6 +104,18 @@ do
 			salvoEm = salvo.salvoEm,
 			origem = "reload",
 		}
+	end
+	local equipSalvos = genv.PurpleFarmTrialEquip
+	if type(equipSalvos) == "table" and #equipSalvos > 0 then
+		local copia = {}
+		for _, uid in ipairs(equipSalvos) do
+			if type(uid) == "string" then
+				table.insert(copia, uid)
+			end
+		end
+		if #copia > 0 then
+			estado.equipSalvos = copia
+		end
 	end
 end
 
@@ -153,6 +173,148 @@ end
 local function personagemHRP()
 	local ch = LocalPlayer.Character
 	return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+--[[ ===================== MANTER PERSONAGENS (PETS) EQUIPADOS NA TRIAL ===================== ]]
+
+local function petsPorUid()
+	local mapa, equipados = {}, {}
+	local raw = LocalPlayer:GetAttribute("PetsJson")
+	if type(raw) ~= "string" or raw == "" then
+		return mapa, equipados
+	end
+	local ok, pets = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if not ok or type(pets) ~= "table" then
+		return mapa, equipados
+	end
+	for _, p in ipairs(pets) do
+		if type(p) == "table" and p.u then
+			mapa[p.u] = p
+			if p.e == 1 then
+				table.insert(equipados, p.u)
+			end
+		end
+	end
+	return mapa, equipados
+end
+
+local function contemUid(lista, valor)
+	for _, v in ipairs(lista or {}) do
+		if v == valor then
+			return true
+		end
+	end
+	return false
+end
+
+-- Salva os personagens equipados no momento (antes de ir para o lobby/entrar na trial)
+local function salvarEquipados()
+	if not CONFIG.ManterEquipados then
+		return
+	end
+	if LocalPlayer:GetAttribute("InTrial") == true then
+		return
+	end
+	local _, equipados = petsPorUid()
+	if #equipados == 0 then
+		return -- não sobrescreve a lista salva se o jogo já desequipou tudo
+	end
+	-- só atualiza/loga se mudou
+	local igual = estado.equipSalvos and #estado.equipSalvos == #equipados
+	if igual then
+		for i, uid in ipairs(equipados) do
+			if estado.equipSalvos[i] ~= uid then
+				igual = false
+				break
+			end
+		end
+	end
+	estado.equipSalvos = equipados
+	genv.PurpleFarmTrialEquip = equipados
+	if not igual then
+		log("personagens equipados salvos para a trial: " .. tostring(#equipados))
+	end
+end
+
+local function limparEquipadosSalvos()
+	estado.equipSalvos = nil
+	genv.PurpleFarmTrialEquip = nil
+end
+
+-- Se o jogo desequipar os personagens (ao entrar/ficar na trial), re-equipa os
+-- que estavam equipados antes usando PetAction:InvokeServer("equip", uid).
+local function garantirEquipados(forcar)
+	if not CONFIG.ManterEquipados or not PetAction then
+		return
+	end
+	local alvos = estado.equipSalvos
+	if not alvos or #alvos == 0 then
+		return
+	end
+	local agora = os.clock()
+	if not forcar and agora - (estado.ultimaChecagemEquip or 0) < (CONFIG.IntervaloEquip or 0.45) then
+		return
+	end
+	estado.ultimaChecagemEquip = agora
+
+	local mapa, equipados = petsPorUid()
+	if next(mapa) == nil then
+		return
+	end
+	local faltando = {}
+	for _, uid in ipairs(alvos) do
+		local p = mapa[uid]
+		if p and p.e ~= 1 then
+			table.insert(faltando, uid)
+		end
+	end
+	if #faltando == 0 then
+		return
+	end
+
+	local maxEq = tonumber(LocalPlayer:GetAttribute("MaxEquipped")) or 3
+	-- Se o time estiver cheio com outros personagens (que não são os salvos),
+	-- desequipa um intruso primeiro para abrir vaga (equipar com time cheio troca sozinho).
+	if #equipados >= maxEq then
+		for _, uidEq in ipairs(equipados) do
+			if not contemUid(alvos, uidEq) then
+				local ok, res = pcall(function()
+					return PetAction:InvokeServer("unequip", uidEq)
+				end)
+				log(string.format(
+					"trial: personagem extra equipado (%s) saindo para abrir vaga — ok=%s",
+					tostring(uidEq):sub(1, 8), tostring(ok)
+				))
+				return -- reavalia na próxima checagem
+			end
+		end
+		return -- time cheio só com os salvos: não há como equipar mais
+	end
+
+	for _, uid in ipairs(faltando) do
+		if #equipados >= maxEq then
+			break
+		end
+		local ok, res = pcall(function()
+			return PetAction:InvokeServer("equip", uid)
+		end)
+		local sucesso = ok and res ~= false and not (type(res) == "table" and res.ok == false)
+		if sucesso then
+			table.insert(equipados, uid)
+			local p = mapa[uid]
+			log(string.format(
+				"trial: personagem desequipado pelo jogo — re-equipando %s (%s)",
+				tostring(p and (p.n or p.f) or "?"), tostring(uid):sub(1, 8)
+			))
+		else
+			local motivo = ok and type(res) == "table" and tostring(res.reason or res.ok) or tostring(res)
+			log("trial: falha ao re-equipar " .. tostring(uid):sub(1, 8) .. " -> " .. motivo)
+			break
+		end
+		task.wait(0.35)
+	end
 end
 
 --[[ ===================== VOLTAR PARA A POSIÇÃO DE ANTES DA TRIAL ===================== ]]
@@ -264,7 +426,7 @@ local function processarRetorno()
 	if not hrp then
 		return
 	end
-	if (hrp.Position - r.cframe.Position).Magnitude <= 6 then
+	if (hrp.Position - r.cframe.Position).Magnitude <= 12 then
 		if r.confirmou then
 			-- ficou parado no destino na checagem anterior e continua aqui: chegou de verdade
 			log("voltou para a posição de antes da trial.")
@@ -305,6 +467,11 @@ local function resgatarPresoNaTrial()
 	end
 	local pos = hrp.Position
 	if not posNaAreaTrial(pos) then
+		return
+	end
+	-- O lobby da trial fica em X≈31500 (o jogo às vezes devolve o jogador para lá
+	-- ao terminar a trial, ex.: z≈45). Só é "preso" quem está nas salas (X>32000).
+	if pos.X < 32000 and pos.Y < 1500 then
 		return
 	end
 	local pad = acharPad()
@@ -460,6 +627,9 @@ local function tentarEntrar()
 	local hrp = personagemHRP()
 	local posPad = pad.Position
 
+	-- Garante que os personagens equipados estão salvos antes de ir para a trial
+	salvarEquipados()
+
 	-- Precisa estar perto do pad (<= 16 studs na horizontal) para o menu abrir.
 	if hrp then
 		local dist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(posPad.X, posPad.Z)).Magnitude
@@ -597,6 +767,7 @@ local function passo()
 			estado.botaoAlvo = nil
 			estado.soltarAte = 0
 			estado.dentro = false
+			estado.equipGuardAte = os.clock() + 4 -- continua conferindo os equipados por uns segundos
 			if CONFIG.VoltarParaIlha then
 				local destino = estado.ilhaSalva and estado.ilhaSalva.cframe or nil
 				local deOnde = "posição salva antes da trial"
@@ -670,12 +841,30 @@ local function passo()
 				}
 			end
 		end
+		-- Mantém os personagens equipados também no lobby/logo após sair da trial
+		if CONFIG.ManterEquipados then
+			local agoraEq = os.clock()
+			if trialTemPrioridade() then
+				estado.equipGuardAte = agoraEq + 4
+			end
+			if agoraEq < estado.equipGuardAte then
+				garantirEquipados()
+			elseif estado.equipSalvos then
+				limparEquipadosSalvos()
+			end
+		end
 		if estado.retorno then
 			processarRetorno()
 		elseif CONFIG.VoltarParaIlha then
 			resgatarPresoNaTrial()
 		end
 		return
+	end
+
+	-- Dentro da trial: se o jogo desequipar os personagens, re-equipa
+	if CONFIG.ManterEquipados then
+		estado.equipGuardAte = os.clock() + 4
+		garantirEquipados()
 	end
 
 	local hrp = personagemHRP()
@@ -821,6 +1010,9 @@ local API = {
 		end
 	end,
 	alternar = alternar,
+	salvarEquipados = salvarEquipados,
+	garantirEquipados = garantirEquipados,
+	limparEquipadosSalvos = limparEquipadosSalvos,
 	destroy = function()
 		estado.rodando = false
 		estado.alvoFlutuar = nil

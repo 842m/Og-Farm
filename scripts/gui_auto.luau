@@ -629,6 +629,15 @@ local toggleTrialVoltar = TabTrial:CreateToggle({
 	end,
 }, "trialVoltar")
 
+local toggleTrialEquip = TabTrial:CreateToggle({
+	Name = "Manter personagens equipados na trial",
+	Description = "Salva o time equipado antes de entrar e re-equipa sozinho se o jogo desequipar os personagens na trial.",
+	CurrentValue = getTrialConfig("ManterEquipados", true),
+	Callback = function(v)
+		setTrialConfig("ManterEquipados", v)
+	end,
+}, "trialEquip")
+
 TabTrial:CreateSlider({
 	Name = "Profundidade abaixo do chão (studs)",
 	Range = { 2, 14 },
@@ -649,6 +658,7 @@ table.insert(monitorados, { elem = toggleTrialEntrar, get = function() return ge
 table.insert(monitorados, { elem = toggleTrialTp, get = function() return getTrialConfig("TPEmbacoDoChao", true) == true end })
 table.insert(monitorados, { elem = toggleTrialBotao, get = function() return getTrialConfig("AutoBotao", true) == true end })
 table.insert(monitorados, { elem = toggleTrialVoltar, get = function() return getTrialConfig("VoltarParaIlha", true) == true end })
+table.insert(monitorados, { elem = toggleTrialEquip, get = function() return getTrialConfig("ManterEquipados", true) == true end })
 
 --[[ ===================== ABA CONFIGS (abaixo de Trial) ===================== ]]
 
@@ -1253,6 +1263,7 @@ local API = {
 		trialTp = toggleTrialTp,
 		trialBotao = toggleTrialBotao,
 		trialVoltar = toggleTrialVoltar,
+		trialEquip = toggleTrialEquip,
 		autoQuest = toggleQuest,
 		questChao = toggleQuestChao,
 		antiAfk = toggleAntiAfk,
