@@ -68,7 +68,7 @@ og-farm-github/
 Depois de publicar o repositório, edite o `loader.luau` e troque:
 
 ```lua
-local BASE = "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/"
+loadstring(game:HttpGet("https://raw.githubusercontent.com/842m/Og-Farm/main/loader.luau"))()
 ```
 
 pelos seus dados do GitHub. Depois é só executar o `loader.luau` no executor.
