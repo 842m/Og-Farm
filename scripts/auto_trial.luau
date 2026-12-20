@@ -57,6 +57,7 @@ end
 local TrialEnter = ReplicatedStorage:FindFirstChild("TrialEnter") or ReplicatedStorage:WaitForChild("TrialEnter", 10)
 local TrialState = ReplicatedStorage:FindFirstChild("TrialState")
 local PetAction = ReplicatedStorage:FindFirstChild("PetAction") or ReplicatedStorage:WaitForChild("PetAction", 10)
+local TeleportRF = ReplicatedStorage:FindFirstChild("TeleportRF") or ReplicatedStorage:WaitForChild("TeleportRF", 10)
 
 local estado = {
 	ligado = true,
@@ -336,6 +337,45 @@ local function posNaAreaTrial(pos)
 	return pos.X > 31000 or pos.Y > 600
 end
 
+-- Descobre o mundo (1=Dragon, 2=Naruto, 3=JoJo, 5=One Piece, 6=Natal) pela posição,
+-- igual ao currentIsland do TeleportClient. Usado quando o atributo World está como
+-- 4 (trial/céu) por causa da trial.
+local function inferirMundo(pos)
+	if not pos then
+		return nil
+	end
+	if pos.Y > 500 then
+		return 4
+	end
+	if pos.X > 11000 and pos.X < 19000 then
+		return 6
+	end
+	if pos.Z < -4000 then
+		return 3
+	end
+	if pos.X < -6000 then
+		return 5
+	end
+	if pos.X > 2500 then
+		return 2
+	end
+	return 1
+end
+
+local function mundoDoPonto(cframe)
+	local attr = LocalPlayer:GetAttribute("World")
+	local mundo = tonumber(attr)
+	if cframe and cframe.Position then
+		if mundo == nil or mundo == 4 then
+			local inf = inferirMundo(cframe.Position)
+			if inf then
+				mundo = inf
+			end
+		end
+	end
+	return mundo
+end
+
 local function limparIlhaSalva()
 	estado.ilhaSalva = nil
 	genv.PurpleFarmTrialRetorno = nil
@@ -345,9 +385,10 @@ local function salvarIlha(cframe, origem)
 	if estado.ilhaSalva then
 		return
 	end
+	local mundo = mundoDoPonto(cframe)
 	estado.ilhaSalva = {
 		cframe = cframe,
-		world = LocalPlayer:GetAttribute("World"),
+		world = mundo,
 		salvoEm = os.clock(),
 		origem = origem or "?",
 	}
@@ -358,7 +399,7 @@ local function salvarIlha(cframe, origem)
 		cframe.Position.X,
 		cframe.Position.Y,
 		cframe.Position.Z,
-		tostring(LocalPlayer:GetAttribute("World"))
+		tostring(mundo)
 	))
 end
 
@@ -437,6 +478,26 @@ local function processarRetorno()
 	local hrp = personagemHRP()
 	if not hrp then
 		return
+	end
+	-- Primeiro sai da trial/lobby pelo caminho de verdade do jogo (TeleportRF no mundo salvo).
+	-- Sem isso o servidor fica puxando o jogador de volta para o lobby da trial (31500, 1004, 45)
+	-- quando ele tenta voltar por CFrame.
+	if not r.usouTeleport and r.world and r.world ~= 4 and TeleportRF then
+		local mundoAtual = tonumber(LocalPlayer:GetAttribute("World"))
+		local naArea = posNaAreaTrial(hrp.Position)
+		if mundoAtual ~= r.world or naArea then
+			r.usouTeleport = true
+			local ok, res = pcall(function()
+				return TeleportRF:InvokeServer(r.world)
+			end)
+			log(string.format(
+				"voltando para o mundo %s pelo teleporte do jogo (TeleportRF) — ok=%s",
+				tostring(r.world), tostring(ok)
+			))
+			r.ate = agora + 1.1 -- espera o teleporte do servidor assentar antes de ajustar o ponto exato
+			return
+		end
+		r.usouTeleport = true
 	end
 	if (hrp.Position - r.cframe.Position).Magnitude <= 3 then
 		if r.confirmou then
