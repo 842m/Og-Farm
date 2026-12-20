@@ -37,7 +37,7 @@ local CONFIG = {
 	EsperaInicial = 3.0, -- s entre giros (o servidor recusa com "fast" giros mais rápidos que ~3s)
 	EsperaMin = 1.0, -- menor espera que o ajuste automático deixa chegar
 	EsperaMax = 6.0, -- maior espera do ajuste automático
-	PararSemMoeda = true, -- desliga sozinho se faltar a moeda do banner
+	PararSemMoeda = false, -- NÃO desliga sozinho se faltar moeda: fica ligado esperando o jogador farmar (mantido por compatibilidade)
 	IrParaEstacao = true, -- teleporta para a estação do banner (senão o servidor recusa: "far")
 	-- Auto fusão: pets tirados no giro viram comida para o pet alvo escolhido
 	AutoFusao = true, -- liga/desliga (salvo em genv.PurpleFarmEggCfg)
@@ -114,6 +114,9 @@ local estado = {
 	saldo = 0,
 	inventario = "?",
 	semMoedaDesde = nil,
+	avisouSemMoeda = false, -- já avisou no console que está sem moeda (continua ligado esperando)
+	bloqueadoAte = 0, -- após uma falha, espera até esse relógio para tentar de novo
+	ultimoErroLog = 0,
 	posto = nil, -- Vector3 da estação (onde o personagem é segurado enquanto gira)
 	postoNome = nil,
 	proximoGiro = 0, -- relógio mínimo para o próximo giro (cooldown do servidor)
@@ -663,24 +666,39 @@ local function passo()
 	estado.inventario = tostring(owned) .. "/" .. tostring(invMax)
 
 	if owned >= invMax then
-		estado.status = "inventário cheio (" .. owned .. "/" .. invMax .. ")"
+		estado.status = "inventário cheio (" .. owned .. "/" .. invMax .. ") — continuo ligado esperando abrir vaga"
 		estado.semMoedaDesde = nil
+		estado.avisouSemMoeda = false
 		return
 	end
 	if saldo < custo then
-		estado.status = string.format("%s insuficiente (precisa %d, tem %d)", moeda, custo, saldo)
+		-- NÃO desliga: fica ligado esperando o jogador farmar e gira sozinho quando o saldo chegar.
+		estado.status = string.format(
+			"sem %s suficiente (precisa %d, tem %d) — aguardando você farmar para girar de novo...",
+			moeda, custo, saldo
+		)
 		estado.semMoedaDesde = estado.semMoedaDesde or os.clock()
-		if CONFIG.PararSemMoeda and os.clock() - estado.semMoedaDesde >= 1.0 then
-			estado.ligado = false
-			estado.posto = nil
-			log("DESLIGADO: " .. estado.status)
+		if not estado.avisouSemMoeda then
+			estado.avisouSemMoeda = true
+			log(string.format(
+				"SEM %s: precisa %d, tem %d — continuo LIGADO aguardando você farmar",
+				moeda, custo, saldo
+			))
 		end
 		return
 	end
 	estado.semMoedaDesde = nil
+	if estado.avisouSemMoeda then
+		estado.avisouSemMoeda = false
+		log(string.format("saldo suficiente (%d %s) — voltando a girar!", saldo, moeda))
+	end
 
 	-- Cooldown do servidor (reason="fast"): espera até o próximo giro liberado
 	local agora = os.clock()
+	if agora < (estado.bloqueadoAte or 0) then
+		estado.status = string.format("tentando de novo em %.1fs...", estado.bloqueadoAte - agora)
+		return
+	end
 	if agora < estado.proximoGiro then
 		estado.status = string.format("cooldown do servidor (fast)... próximo giro em %.1fs", estado.proximoGiro - agora)
 		return
@@ -732,10 +750,14 @@ local function passo()
 		end
 		estado.status = string.format("cooldown do servidor (fast)... próximo giro em %.1fs", estado.proximoGiro - os.clock())
 	else
-		estado.status = "falhou: " .. tostring(res)
-		log(string.format("falha no giro [%s]: %s", banner, tostring(res)))
-		estado.ligado = false
-		estado.posto = nil
+		-- Nunca desliga sozinho: mostra o motivo e tenta de novo em alguns segundos
+		local motivo = tostring(res)
+		estado.status = string.format("falhou (%s) — continuo ligado, tento de novo em 2s", motivo)
+		estado.bloqueadoAte = os.clock() + 2.0
+		if os.clock() - (estado.ultimoErroLog or 0) > 5 then
+			estado.ultimoErroLog = os.clock()
+			log(string.format("falha no giro [%s]: %s — continuo ligado e tento de novo", banner, motivo))
+		end
 	end
 	estado.ocupado = false
 end
@@ -755,6 +777,8 @@ end)
 local function alternar()
 	estado.ligado = not estado.ligado
 	estado.semMoedaDesde = nil
+	estado.avisouSemMoeda = false
+	estado.bloqueadoAte = 0
 	if estado.ligado then
 		log("LIGADO — girando a estrela de " .. (NOMES[estado.banner] or estado.banner))
 	else
@@ -772,6 +796,8 @@ local function selecionarBanner(nomeOuKey)
 	end
 	estado.banner = key
 	estado.semMoedaDesde = nil
+	estado.avisouSemMoeda = false
+	estado.bloqueadoAte = 0
 	estado.ligado = true
 	local _, custo, moeda, estacao = infoBanner(key)
 	log(string.format("Mundo selecionado: %s (banner %s, %d %s por giro, estação %s) — estrela girando!", NOMES[key], key, custo, moeda, tostring(estacao)))

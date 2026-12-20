@@ -89,7 +89,8 @@ local estado = {
 	ultimoChecaPos = 0,
 	ultimoResgate = 0,
 	-- Manter personagens (pets) equipados durante a trial
-	equipSalvos = nil, -- lista de UIDs dos personagens equipados antes de entrar na trial
+	equipSalvos = nil, -- backup dos UIDs do último time equipado (persistido em genv)
+	equipZeradoDesde = nil,
 	ultimaChecagemEquip = 0,
 	equipGuardAte = 0, -- até quando continuar conferindo depois de sair da trial
 }
@@ -209,8 +210,12 @@ local function contemUid(lista, valor)
 	return false
 end
 
--- Salva os personagens equipados no momento (antes de ir para o lobby/entrar na trial)
-local function salvarEquipados()
+-- Salva/atualiza o backup dos personagens equipados (o "time" do jogador).
+-- É chamado com frequência FORA da trial, então o backup sempre tem o último
+-- time equipado mesmo que o jogo desequipe tudo no instante em que a trial começa.
+-- Se o jogador ficar sem nenhum personagem equipado fora da trial por alguns
+-- segundos (desequipou de propósito), o backup é limpo para respeitar a escolha.
+local function salvarEquipados(permitirLimpar)
 	if not CONFIG.ManterEquipados then
 		return
 	end
@@ -219,9 +224,15 @@ local function salvarEquipados()
 	end
 	local _, equipados = petsPorUid()
 	if #equipados == 0 then
-		return -- não sobrescreve a lista salva se o jogo já desequipou tudo
+		estado.equipZeradoDesde = estado.equipZeradoDesde or os.clock()
+		if permitirLimpar and os.clock() - estado.equipZeradoDesde >= 2.5 and estado.equipSalvos then
+			estado.equipSalvos = nil
+			genv.PurpleFarmTrialEquip = nil
+			log("nenhum personagem equipado fora da trial — backup de equipamentos limpo")
+		end
+		return
 	end
-	-- só atualiza/loga se mudou
+	estado.equipZeradoDesde = nil
 	local igual = estado.equipSalvos and #estado.equipSalvos == #equipados
 	if igual then
 		for i, uid in ipairs(equipados) do
@@ -231,11 +242,12 @@ local function salvarEquipados()
 			end
 		end
 	end
+	if igual then
+		return
+	end
 	estado.equipSalvos = equipados
 	genv.PurpleFarmTrialEquip = equipados
-	if not igual then
-		log("personagens equipados salvos para a trial: " .. tostring(#equipados))
-	end
+	log("personagens equipados salvos: " .. tostring(#equipados))
 end
 
 local function limparEquipadosSalvos()
@@ -426,10 +438,15 @@ local function processarRetorno()
 	if not hrp then
 		return
 	end
-	if (hrp.Position - r.cframe.Position).Magnitude <= 12 then
+	if (hrp.Position - r.cframe.Position).Magnitude <= 3 then
 		if r.confirmou then
 			-- ficou parado no destino na checagem anterior e continua aqui: chegou de verdade
-			log("voltou para a posição de antes da trial.")
+			log(string.format(
+				"voltou para a posição exata de antes da trial: %.1f,%.1f,%.1f (World=%s%s)",
+				hrp.Position.X, hrp.Position.Y, hrp.Position.Z,
+				tostring(LocalPlayer:GetAttribute("World")),
+				(r.world and LocalPlayer:GetAttribute("World") ~= r.world) and (" / salvo=" .. tostring(r.world)) or ""
+			))
 			estado.retorno = nil
 			limparIlhaSalva()
 		else
@@ -510,11 +527,16 @@ end
     Depois que a trial acaba (InTrial = false e pad fechado) volta a false e o
     AutoEgg retoma de onde estava. ]]
 local function trialTemPrioridade()
-	if not estado.ligado or not CONFIG.Ativo then
-		return false
-	end
+	-- Na trial ou voltando para a posição de antes da trial: prioridade máxima
+	-- (AutoEgg e AutoQuest ficam pausados para não puxar o personagem para outro lugar).
 	if LocalPlayer:GetAttribute("InTrial") == true then
 		return true
+	end
+	if estado.retorno ~= nil or estado.emTrial then
+		return true
+	end
+	if not estado.ligado or not CONFIG.Ativo then
+		return false
 	end
 	if CONFIG.AutoEntrar then
 		local pad = acharPad()
@@ -627,8 +649,8 @@ local function tentarEntrar()
 	local hrp = personagemHRP()
 	local posPad = pad.Position
 
-	-- Garante que os personagens equipados estão salvos antes de ir para a trial
-	salvarEquipados()
+	-- Garante que o backup dos personagens equipados está atualizado antes de ir para a trial
+	salvarEquipados(false)
 
 	-- Precisa estar perto do pad (<= 16 studs na horizontal) para o menu abrir.
 	if hrp then
@@ -782,6 +804,7 @@ local function passo()
 				if destino then
 					estado.retorno = {
 						cframe = destino,
+						world = estado.ilhaSalva and estado.ilhaSalva.world or nil,
 						ate = os.clock() + CONFIG.EsperaVoltar,
 						tentativas = 0,
 					}
@@ -795,23 +818,28 @@ local function passo()
 		estado.emTrial = emTrial
 	end
 
-	if not estado.ligado or not CONFIG.Ativo then
-		estado.alvoFlutuar = nil
-		estado.pontoChao = nil
-		estado.dentro = false
-		if estado.retorno then
-			processarRetorno()
-		end
-		return
-	end
-
 	-- guarda de vez em quando a última posição em pé fora da área da trial
+	-- e mantém atualizado o backup dos personagens equipados (time do jogador)
 	if agora - estado.ultimoChecaPos >= 0.4 then
 		estado.ultimoChecaPos = agora
 		local h0 = personagemHRP()
 		if h0 then
 			guardarPosicaoSegura(h0)
 		end
+		salvarEquipados(not trialTemPrioridade())
+	end
+
+	if not estado.ligado or not CONFIG.Ativo then
+		estado.alvoFlutuar = nil
+		estado.pontoChao = nil
+		estado.dentro = false
+		if CONFIG.ManterEquipados and LocalPlayer:GetAttribute("InTrial") == true then
+			garantirEquipados()
+		end
+		if estado.retorno then
+			processarRetorno()
+		end
+		return
 	end
 
 	-- 1) Entrar na trial quando abrir
@@ -836,6 +864,7 @@ local function passo()
 				-- saiu da trial e ficou na área dela (reload no meio, etc.): agenda a volta
 				estado.retorno = {
 					cframe = estado.ilhaSalva.cframe,
+					world = estado.ilhaSalva.world,
 					ate = os.clock() + 0.3,
 					tentativas = 0,
 				}
@@ -847,10 +876,8 @@ local function passo()
 			if trialTemPrioridade() then
 				estado.equipGuardAte = agoraEq + 4
 			end
-			if agoraEq < estado.equipGuardAte then
+			if agoraEq < estado.equipGuardAte or trialTemPrioridade() then
 				garantirEquipados()
-			elseif estado.equipSalvos then
-				limparEquipadosSalvos()
 			end
 		end
 		if estado.retorno then
