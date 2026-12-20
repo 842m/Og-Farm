@@ -1045,10 +1045,18 @@ local function aplicarFog(ligado)
 end
 
 -- Anti AFK: aperta uma tecla neutra (F13 / F14, alternando) de vez em quando.
--- O AntiAFK do jogo conta o tempo sem input do UserInputService e depois manda
--- "reconectar"; o keypress gera um InputBegan de verdade e zera esse relógio.
--- F13/F14 não abrem menu nenhum no Roblox (F9 abre o console de estatísticas).
+-- O AntiAFK do jogo (PlayerScripts.AntiAFK) escuta UserInputService.InputBegan/
+-- InputChanged/TouchTap; 19 min sem input ele dispara AntiAfkRejoin ("Reconectando...").
+--
+-- IMPORTANTE (Real): o keypress/keyrelease do executor é um input NATIVO do SO e
+-- vira no-op quando a janela do Roblox não está focada (isrbxactive() == false) —
+-- era por isso que o anti-afk falhava com o jogo em segundo plano (o relógio do
+-- jogo chegava a 18:50 e ia reconectar). Usamos primeiro o VirtualInputManager do
+-- próprio Roblox (SendKeyEvent), que injeta o input direto no motor e gera
+-- InputBegan mesmo sem a janela focada; keypress fica só de fallback.
+-- F13/F14 não abrem menu nenhum do Roblox (F9 abre o console de estatísticas).
 local VKS_ANTI_AFK = { 0x7C, 0x7D } -- F13, F14
+local KEYS_ANTI_AFK = { Enum.KeyCode.F13, Enum.KeyCode.F14 }
 local indiceAntiAfk = 0
 local ultimoAntiAfk = 0
 local function tocarAntiAfk()
@@ -1058,8 +1066,28 @@ local function tocarAntiAfk()
 	ultimoAntiAfk = os.clock()
 	indiceAntiAfk = indiceAntiAfk % #VKS_ANTI_AFK + 1
 	local vk = VKS_ANTI_AFK[indiceAntiAfk]
+	local keycode = KEYS_ANTI_AFK[indiceAntiAfk]
 	local feito = false
-	if type(keypress) == "function" and type(keyrelease) == "function" then
+
+	-- 1) VirtualInputManager (motor do Roblox): funciona mesmo com a janela sem foco
+	local okVim, vim = pcall(function()
+		return game:GetService("VirtualInputManager")
+	end)
+	if okVim and vim then
+		feito = pcall(function()
+			vim:SendKeyEvent(true, keycode, false, game)
+		end)
+		if feito then
+			task.delay(0.08, function()
+				pcall(function()
+					vim:SendKeyEvent(false, keycode, false, game)
+				end)
+			end)
+		end
+	end
+
+	-- 2) Fallback: keypress nativo (só funciona com a janela focada)
+	if not feito and type(keypress) == "function" and type(keyrelease) == "function" then
 		feito = pcall(function()
 			keypress(vk)
 			task.delay(0.08, function()
@@ -1067,6 +1095,8 @@ local function tocarAntiAfk()
 			end)
 		end)
 	end
+
+	-- 3) Último fallback
 	if not feito then
 		pcall(function()
 			local vu = game:GetService("VirtualUser")
