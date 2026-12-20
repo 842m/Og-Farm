@@ -26,13 +26,127 @@ local LocalPlayer = game:GetService("Players").LocalPlayer
 genv.ConfirmLuna = true -- pula o aviso de biblioteca descontinuada
 
 local URL_LUNA = "https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/master/source.lua"
-local okLoad, Luna = pcall(function()
-	return loadstring(game:HttpGet(URL_LUNA, true))()
-end)
-if not okLoad or not Luna then
-	warn("[PurpleFarm] Falha ao carregar a Luna: " .. tostring(Luna))
-	return
+
+-- Configs persistentes (usadas também pelo seletor de idioma)
+local cfgPersist = genv.PurpleFarmConfig
+if type(cfgPersist) ~= "table" then
+	cfgPersist = {}
 end
+genv.PurpleFarmConfig = cfgPersist
+if cfgPersist.lang ~= "en" and cfgPersist.lang ~= "pt" then
+	cfgPersist.lang = "pt"
+end
+
+local LANG = cfgPersist.lang
+
+-- tr(pt, en): devolve o texto em português ou inglês conforme o idioma escolhido
+local function tr(pt, en)
+	if LANG == "en" then
+		return en
+	end
+	return pt
+end
+
+-- Tradução das mensagens de status geradas pelos scripts de automação (AutoEgg,
+-- AutoQuest, WebhookNotify etc.), que são escritas em português.
+local function trStatus(texto)
+	local t = tostring(texto or "")
+	if LANG ~= "en" or t == "" then
+		return t
+	end
+	-- padrões dinâmicos primeiro
+	t = t:gsub("^sem (%S+) suficiente %(precisa (%d+), tem (%d+)%) — aguardando você farmar para girar de novo%.?%.?%.?$",
+		"no %1 enough (need %2, have %3) — waiting for you to farm to spin again...")
+	t = t:gsub("^sem quest no mundo (.+)$", "no quest in world %1")
+	t = t:gsub("^sem dados da etapa (.+)$", "no data for stage %1")
+	t = t:gsub("^giro (%d+) %((.-)%)%: (.*)$", "spin %1 (%2): %3")
+	t = t:gsub("^fundindo (%d+) pet%(s%) em (.*)%.%.%.$", "fusing %1 pet(s) into %2...")
+	t = t:gsub("^falha %((.-)%)%: (.*)$", "failure (%1): %2")
+	t = t:gsub("^falhou %((.-)%) — continuo ligado, tento de novo em (%d+)s$",
+		"failed (%1) — still on, retrying in %2s")
+	t = t:gsub("^falhou%: (.*)$", "failed: %1")
+	t = t:gsub("^erro%: (.*)$", "error: %1")
+	t = t:gsub("^cooldown do servidor %(fast%)%.%.%. próximo giro em (.*)$", "server cooldown (fast)... next spin in %1")
+	t = t:gsub("^tentando de novo em (.*)$", "retrying in %1")
+	t = t:gsub("^inventário cheio %((.-)%) — continuo ligado esperando abrir vaga$", "inventory full (%1) — still on, waiting for a free slot")
+	t = t:gsub("^indo para a estação (.*)%.%.%.$", "going to station %1...")
+	t = t:gsub("^estação (.-) não encontrada no mapa$", "station %1 not found on the map")
+	t = t:gsub("^matando (.-) — (.*)$", "killing %1 — %2")
+	t = t:gsub("^aguardando (.-) nascer — (.*)$", "waiting for %1 to spawn — %2")
+	t = t:gsub("^falando com (.*)$", "talking to %1")
+	t = t:gsub("^voltando para (.*)$", "returning to %1")
+	-- frases fixas
+	local lista = {
+		{ "pausado (trial tem prioridade)", "paused (trial has priority)" },
+		{ "pausado (na trial)", "paused (in trial)" },
+		{ "pausado (abrindo estrelas - Eggs)", "paused (opening stars - Eggs)" },
+		{ "Auto Quest desligado", "Auto Quest off" },
+		{ "Natal desativado neste servidor (NatalRemovido) — sem estação e sem como farmar Candy agora", "Christmas disabled on this server (NatalRemovido) — no station and no way to farm Candy right now" },
+		{ "não encontrada no mapa", "not found on the map" },
+		{ "dados da quest indisponíveis", "quest data unavailable" },
+		{ "coletando recompensa (claim)", "collecting reward (claim)" },
+		{ "quest concluída ✔ (recompensa final entregue)", "quest completed ✔ (final reward delivered)" },
+		{ "etapa completa — aguardando COLETAR", "stage complete — waiting to COLLECT" },
+		{ "pronto — URL configurada", "ready — URL configured" },
+		{ "URL do webhook não configurada (aba Configs)", "webhook URL not configured (Settings tab)" },
+		{ "URL do webhook inválida ou não configurada (aba Configs)", "invalid or unconfigured webhook URL (Settings tab)" },
+		{ "webhook desligado (aba Configs)", "webhook off (Settings tab)" },
+		{ "cole a URL do webhook na aba Configs primeiro", "paste the webhook URL in Settings first" },
+		{ "enviando teste...", "sending test..." },
+		{ "enviado: ", "sent: " },
+		{ "auto fusão desligada", "auto fuse off" },
+		{ "auto fusão LIGADA — pets novos viram comida para ", "auto fuse ON — new pets become food for " },
+		{ "auto fusão: escolha o pet que ganha XP na aba Eggs", "auto fuse: choose the pet that gains XP in the Eggs tab" },
+		{ "escolha o pet que ganha XP na aba Eggs", "choose the pet that gains XP in the Eggs tab" },
+		{ "nenhum pet alvo selecionado", "no target pet selected" },
+		{ "pet alvo não encontrado no inventário — escolha outro na aba Eggs", "target pet not found in inventory — choose another in the Eggs tab" },
+		{ "nenhum pet elegível para virar comida (precisa estar desbloqueado e fora do time)", "no eligible pet to become food (must be unlocked and off the team)" },
+		{ "nenhum pet novo pôde virar comida", "no new pet could become food" },
+		{ " (travado ou equipado)", " (locked or equipped)" },
+		{ "pet alvo já está no nível máximo", "target pet is already at max level" },
+		{ "o servidor recusou: os pets de comida precisam estar desbloqueados e fora do time", "server refused: food pets must be unlocked and off the team" },
+		{ "erro na fusão: ", "fusion error: " },
+		{ " — subiu para Nv", " — leveled up to Lv" },
+		{ "nenhuma ainda", "none yet" },
+		{ "pet alvo: ", "target pet: " },
+		{ "desligado", "off" },
+	}
+	for _, par in ipairs(lista) do
+		local ini = 1
+		while true do
+			local a, b = t:find(par[1], ini, true)
+			if not a then
+				break
+			end
+			t = t:sub(1, a - 1) .. par[2] .. t:sub(b + 1)
+			ini = a + #par[2]
+		end
+	end
+	return t
+end
+
+local Luna = nil
+local construir
+
+-- Recria o painel inteiro no idioma novo (recarrega a Luna e roda construir() de novo)
+local function recriarInterface()
+	if genv.AutoGui and type(genv.AutoGui.destroy) == "function" then
+		pcall(genv.AutoGui.destroy)
+	end
+	genv.AutoGui = nil
+	local okL, novoLuna = pcall(function()
+		return loadstring(game:HttpGet(URL_LUNA, true))()
+	end)
+	if not okL or not novoLuna then
+		warn("[PurpleFarm] Falha ao recarregar a Luna: " .. tostring(novoLuna))
+		return
+	end
+	Luna = novoLuna
+	LANG = cfgPersist.lang
+	construir()
+end
+
+construir = function()
 
 -- Tema: fundo escuro/preto da Luna + gradiente roxo nos destaques
 Luna.ThemeGradient = ColorSequence.new({
@@ -215,23 +329,23 @@ end
 Tab:CreateSection("Auto Farm")
 
 local toggleAtaque = Tab:CreateToggle({
-	Name = "Auto Ataque (pets)",
-	Description = "Pets atacam qualquer inimigo dentro do círculo. Tecla X.",
+	Name = tr("Auto Ataque (pets)", "Auto Attack (pets)"),
+	Description = tr("Pets atacam qualquer inimigo dentro do círculo. Tecla X.", "Pets attack any enemy inside the circle. Key X."),
 	CurrentValue = getPetsLigado(),
 	Callback = setPetsLigado,
 }, "autoAtaque")
 
 local toggleClick = Tab:CreateToggle({
 	Name = "Auto Click",
-	Description = "Cliques rápidos no botão de clique. Tecla C.",
+	Description = tr("Cliques rápidos no botão de clique. Tecla C.", "Fast clicks on the click button. Key C."),
 	CurrentValue = getClickLigado(),
 	Callback = setClickLigado,
 }, "autoClick")
 
-Tab:CreateSection("Ajustes do Auto Ataque")
+Tab:CreateSection(tr("Ajustes do Auto Ataque", "Auto Attack Settings"))
 
 Tab:CreateSlider({
-	Name = "Raio do auto ataque (studs)",
+	Name = tr("Raio do auto ataque (studs)", "Auto attack radius (studs)"),
 	Range = { 10, 55 },
 	Increment = 1,
 	CurrentValue = getConfig("Raio", 46),
@@ -241,8 +355,8 @@ Tab:CreateSlider({
 }, "raio")
 
 local toggleCirculo = Tab:CreateToggle({
-	Name = "Círculo da área",
-	Description = "Mostra o círculo no chão com o raio de ataque.",
+	Name = tr("Círculo da área", "Area circle"),
+	Description = tr("Mostra o círculo no chão com o raio de ataque.", "Shows the circle on the ground with the attack radius."),
 	CurrentValue = getConfig("MostrarCirculo", true),
 	Callback = function(v)
 		setConfig("MostrarCirculo", v)
@@ -250,8 +364,8 @@ local toggleCirculo = Tab:CreateToggle({
 }, "circulo")
 
 local toggleAcaoBoss = Tab:CreateToggle({
-	Name = "Ação Boss (ATAQUE automático)",
-	Description = "Aciona o botão ATAQUE sozinho em bosses e inimigos longe.",
+	Name = tr("Ação Boss (ATAQUE automático)", "Boss Action (automatic ATTACK)"),
+	Description = tr("Aciona o botão ATAQUE sozinho em bosses e inimigos longe.", "Triggers the ATTACK button automatically on bosses and distant enemies."),
 	CurrentValue = getConfig("UsarAcaoBoss", true),
 	Callback = function(v)
 		setConfig("UsarAcaoBoss", v)
@@ -259,8 +373,8 @@ local toggleAcaoBoss = Tab:CreateToggle({
 }, "acaoBoss")
 
 local toggleDestaque = Tab:CreateToggle({
-	Name = "Destacar alvo",
-	Description = "Contorna o inimigo que os pets estão atacando.",
+	Name = tr("Destacar alvo", "Highlight target"),
+	Description = tr("Contorna o inimigo que os pets estão atacando.", "Outlines the enemy your pets are attacking."),
 	CurrentValue = getConfig("DestacarAlvo", true),
 	Callback = function(v)
 		setConfig("DestacarAlvo", v)
@@ -296,8 +410,8 @@ local function setQuestConfig(chave, v)
 end
 
 local toggleQuest = Tab:CreateToggle({
-	Name = "Auto Quest (mundo atual)",
-	Description = "Faz a quest só do mundo em que você está agora (DragonBall ou Naruto).",
+	Name = tr("Auto Quest (mundo atual)", "Auto Quest (current world)"),
+	Description = tr("Faz a quest só do mundo em que você está agora (DragonBall ou Naruto).", "Does the quest only for the world you are in right now (Dragon Ball or Naruto)."),
 	CurrentValue = getQuestLigado(),
 	Callback = function(v)
 		local aq = apiQuest()
@@ -312,8 +426,8 @@ local toggleQuest = Tab:CreateToggle({
 }, "autoQuest")
 
 local toggleQuestChao = Tab:CreateToggle({
-	Name = "Ficar embaixo do chão (quest)",
-	Description = "Flutua abaixo do chão, embaixo do inimigo da quest, enquanto os pets matam.",
+	Name = tr("Ficar embaixo do chão (quest)", "Stay under the floor (quest)"),
+	Description = tr("Flutua abaixo do chão, embaixo do inimigo da quest, enquanto os pets matam.", "Floats below the floor, under the quest enemy, while the pets kill it."),
 	CurrentValue = getQuestConfig("FicarEmbacoDoChao", true),
 	Callback = function(v)
 		setQuestConfig("FicarEmbacoDoChao", v)
@@ -321,7 +435,7 @@ local toggleQuestChao = Tab:CreateToggle({
 }, "questChao")
 
 Tab:CreateSlider({
-	Name = "Profundidade embaixo do chão (quest)",
+	Name = tr("Profundidade embaixo do chão (quest)", "Depth under the floor (quest)"),
 	Range = { 2, 14 },
 	Increment = 1,
 	CurrentValue = getQuestConfig("Profundidade", 5),
@@ -331,8 +445,8 @@ Tab:CreateSlider({
 }, "questProfundidade")
 
 local parQuestStatus = Tab:CreateParagraph({
-	Title = "Status da Quest",
-	Text = "Aguardando...",
+	Title = tr("Status da Quest", "Quest Status"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 -- Mantém os toggles iguais ao estado real (teclas X / C ou mudanças externas).
@@ -370,11 +484,11 @@ local function nomeDoBannerAtual()
 	return (ae and ae.nomes and ae.nomes[b]) or "Dragon Ball"
 end
 
-TabEggs:CreateSection("Abrir estrela")
+TabEggs:CreateSection(tr("Abrir estrela", "Open star"))
 
 TabEggs:CreateDropdown({
-	Name = "Mundo da estrela",
-	Description = "Escolha o mundo: a estrela dele começa a girar sozinha.",
+	Name = tr("Mundo da estrela", "Star world"),
+	Description = tr("Escolha o mundo: a estrela dele começa a girar sozinha.", "Choose the world: its star starts spinning automatically."),
 	Options = { "Dragon Ball", "Naruto", "JoJo", "Natal (Candy)" },
 	CurrentOption = { nomeDoBannerAtual() },
 	MultipleOptions = false,
@@ -388,8 +502,8 @@ TabEggs:CreateDropdown({
 }, "eggBanner")
 
 local toggleEgg = TabEggs:CreateToggle({
-	Name = "Girar estrela (auto abrir)",
-	Description = "Abre estrelas do mundo selecionado até faltar moeda ou o inventário encher.",
+	Name = tr("Girar estrela (auto abrir)", "Spin star (auto open)"),
+	Description = tr("Abre estrelas do mundo selecionado até faltar moeda ou o inventário encher.", "Opens stars from the selected world until you run out of currency or the inventory fills."),
 	CurrentValue = getEggLigado(),
 	Callback = function(v)
 		local ae = apiEgg()
@@ -404,8 +518,8 @@ local toggleEgg = TabEggs:CreateToggle({
 }, "eggGirar")
 
 TabEggs:CreateButton({
-	Name = "Girar 1 estrela agora",
-	Description = "Faz um giro manual no mundo selecionado.",
+	Name = tr("Girar 1 estrela agora", "Spin 1 star now"),
+	Description = tr("Faz um giro manual no mundo selecionado.", "Does one manual spin in the selected world."),
 	Callback = function()
 		local ae = apiEgg()
 		if ae then
@@ -415,13 +529,13 @@ TabEggs:CreateButton({
 })
 
 local parEggStatus = TabEggs:CreateParagraph({
-	Title = "Status do Gacha",
-	Text = "Aguardando...",
+	Title = tr("Status do Gacha", "Gacha Status"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 --[[ ---------- Auto fusão (aba Eggs): pets novos do giro viram comida do pet alvo ---------- ]]
 
-local PLACEHOLDER_PET = "(escolha um pet)"
+local PLACEHOLDER_PET = tr("(escolha um pet)", "(choose a pet)")
 local opcoesPetParaUid = {}
 local ddPetAlvo = nil
 local ultimoOptPet = nil
@@ -459,11 +573,11 @@ end
 local selecaoPetInicial = alvoPetInicial or PLACEHOLDER_PET
 ultimoOptPet = selecaoPetInicial
 
-TabEggs:CreateSection("Auto Fusão")
+TabEggs:CreateSection(tr("Auto Fusão", "Auto Fuse"))
 
 ddPetAlvo = TabEggs:CreateDropdown({
-	Name = "Pet que ganha XP (alvo do auto fuse)",
-	Description = "Escolha o pet que vai comer os personagens tirados ao girar a estrela.",
+	Name = tr("Pet que ganha XP (alvo do auto fuse)", "Pet that gains XP (auto fuse target)"),
+	Description = tr("Escolha o pet que vai comer os personagens tirados ao girar a estrela.", "Choose the pet that will eat the characters pulled when spinning the star."),
 	Options = opcoesDropdownPet,
 	CurrentOption = { selecaoPetInicial },
 	MultipleOptions = false,
@@ -499,8 +613,8 @@ local function getAutoFusaoLigado()
 end
 
 local toggleFusao = TabEggs:CreateToggle({
-	Name = "Auto fusão (pets novos viram comida)",
-	Description = "Cada personagem tirado no giro é fundido no pet escolhido acima (vira XP para ele).",
+	Name = tr("Auto fusão (pets novos viram comida)", "Auto fuse (new pets become food)"),
+	Description = tr("Cada personagem tirado no giro é fundido no pet escolhido acima (vira XP para ele).", "Every character pulled from a spin is fused into the pet chosen above (becomes XP for it)."),
 	CurrentValue = getAutoFusaoLigado(),
 	Callback = function(v)
 		local ae = apiEgg()
@@ -511,8 +625,8 @@ local toggleFusao = TabEggs:CreateToggle({
 }, "eggAutoFusao")
 
 local parFusaoStatus = TabEggs:CreateParagraph({
-	Title = "Status da Fusão",
-	Text = "Aguardando...",
+	Title = tr("Status da Fusão", "Fusion Status"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 -- Recarrega a lista de pets no dropdown (quando ganha pet novo, sobe de nível etc.)
@@ -579,7 +693,7 @@ TabTrial:CreateSection("Auto Trial")
 
 local toggleTrial = TabTrial:CreateToggle({
 	Name = "Auto Trial",
-	Description = "Liga/desliga o Auto Trial inteiro (entrar, TP e botão).",
+	Description = tr("Liga/desliga o Auto Trial inteiro (entrar, TP e botão).", "Turns the whole Auto Trial on/off (enter, TP and button)."),
 	CurrentValue = getTrialLigado(),
 	Callback = function(v)
 		local at = apiTrial()
@@ -594,8 +708,8 @@ local toggleTrial = TabTrial:CreateToggle({
 }, "autoTrial")
 
 local toggleTrialEntrar = TabTrial:CreateToggle({
-	Name = "Entrar automaticamente",
-	Description = "Quando a trial abre, vai até o pad e entra sozinho.",
+	Name = tr("Entrar automaticamente", "Enter automatically"),
+	Description = tr("Quando a trial abre, vai até o pad e entra sozinho.", "When the trial opens, walks to the pad and enters by itself."),
 	CurrentValue = getTrialConfig("AutoEntrar", true),
 	Callback = function(v)
 		setTrialConfig("AutoEntrar", v)
@@ -603,8 +717,8 @@ local toggleTrialEntrar = TabTrial:CreateToggle({
 }, "trialEntrar")
 
 local toggleTrialTp = TabTrial:CreateToggle({
-	Name = "TP embaixo do chão (flutuando)",
-	Description = "Vai para debaixo do boss, abaixo do chão da sala, e flutua lá.",
+	Name = tr("TP embaixo do chão (flutuando)", "TP under the floor (floating)"),
+	Description = tr("Vai para debaixo do boss, abaixo do chão da sala, e flutua lá.", "Goes under the boss, below the room floor, and floats there."),
 	CurrentValue = getTrialConfig("TPEmbacoDoChao", true),
 	Callback = function(v)
 		setTrialConfig("TPEmbacoDoChao", v)
@@ -612,8 +726,8 @@ local toggleTrialTp = TabTrial:CreateToggle({
 }, "trialTp")
 
 local toggleTrialBotao = TabTrial:CreateToggle({
-	Name = "Auto pressionar botão",
-	Description = "Aciona sozinho o botão que aparece no trial (a cada 5 waves).",
+	Name = tr("Auto pressionar botão", "Auto press button"),
+	Description = tr("Aciona sozinho o botão que aparece no trial (a cada 5 waves).", "Automatically triggers the button that appears in the trial (every 5 waves)."),
 	CurrentValue = getTrialConfig("AutoBotao", true),
 	Callback = function(v)
 		setTrialConfig("AutoBotao", v)
@@ -621,8 +735,8 @@ local toggleTrialBotao = TabTrial:CreateToggle({
 }, "trialBotao")
 
 local toggleTrialVoltar = TabTrial:CreateToggle({
-	Name = "Voltar para onde estava após a trial",
-	Description = "Ao terminar a trial, teleporta de volta para a posição em que você estava antes de ir para o lobby (não fica no void).",
+	Name = tr("Voltar para onde estava após a trial", "Return to where you were after the trial"),
+	Description = tr("Ao terminar a trial, teleporta de volta para a posição em que você estava antes de ir para o lobby (não fica no void).", "When the trial ends, teleports back to the position you were in before going to the lobby (does not stay in the void)."),
 	CurrentValue = getTrialConfig("VoltarParaIlha", true),
 	Callback = function(v)
 		setTrialConfig("VoltarParaIlha", v)
@@ -630,8 +744,8 @@ local toggleTrialVoltar = TabTrial:CreateToggle({
 }, "trialVoltar")
 
 local toggleTrialEquip = TabTrial:CreateToggle({
-	Name = "Manter personagens equipados na trial",
-	Description = "Salva o time equipado antes de entrar e re-equipa sozinho se o jogo desequipar os personagens na trial.",
+	Name = tr("Manter personagens equipados na trial", "Keep characters equipped in the trial"),
+	Description = tr("Salva o time equipado antes de entrar e re-equipa sozinho se o jogo desequipar os personagens na trial.", "Saves your equipped team before entering and re-equips automatically if the game unequips your characters in the trial."),
 	CurrentValue = getTrialConfig("ManterEquipados", true),
 	Callback = function(v)
 		setTrialConfig("ManterEquipados", v)
@@ -639,7 +753,7 @@ local toggleTrialEquip = TabTrial:CreateToggle({
 }, "trialEquip")
 
 TabTrial:CreateSlider({
-	Name = "Profundidade abaixo do chão (studs)",
+	Name = tr("Profundidade abaixo do chão (studs)", "Depth under the floor (studs)"),
 	Range = { 2, 14 },
 	Increment = 1,
 	CurrentValue = getTrialConfig("Profundidade", 5),
@@ -649,8 +763,8 @@ TabTrial:CreateSlider({
 }, "trialProfundidade")
 
 local parTrialStatus = TabTrial:CreateParagraph({
-	Title = "Status do Trial",
-	Text = "Aguardando...",
+	Title = tr("Status do Trial", "Trial Status"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 table.insert(monitorados, { elem = toggleTrial, get = getTrialLigado })
@@ -690,13 +804,13 @@ end
 
 local shopEstado = {
 	processando = false,
-	ultimoResultado = "nenhuma compra ainda",
+	ultimoResultado = tr("nenhuma compra ainda", "no purchase yet"),
 }
 
 local DESC_SHOP = {
-	pot_yen = "Yen Boost (5 min): aumenta o Yen ganho em 15% por 5 minutos.",
-	pot_dmg = "DMG Boost (5 min): aumenta o dano em 15% por 5 minutos.",
-	pot_luck = "Luck Boost (5 min): dá +1 de sorte por 5 minutos.",
+	pot_yen = tr("Yen Boost (5 min): aumenta o Yen ganho em 15% por 5 minutos.", "Yen Boost (5 min): increases Yen earned by 15% for 5 minutes."),
+	pot_dmg = tr("DMG Boost (5 min): aumenta o dano em 15% por 5 minutos.", "DMG Boost (5 min): increases damage by 15% for 5 minutes."),
+	pot_luck = tr("Luck Boost (5 min): dá +1 de sorte por 5 minutos.", "Luck Boost (5 min): gives +1 Luck for 5 minutes."),
 }
 
 local function nomeItemShop(entry)
@@ -719,20 +833,20 @@ local function textoRespostaShop(id, res, preco)
 					end
 				end
 			end
-			return string.format("%s comprado ✔ — você tem %s (restam %s cristais)", nome, tostring(have or "?"), tostring(left or "?"))
+			return string.format(tr("%s comprado ✔ — você tem %s (restam %s cristais)", "%s bought ✔ — you have %s (%s trial crystals left)"), nome, tostring(have or "?"), tostring(left or "?"))
 		end
 		local motivo = tostring(res.reason or "erro")
 		if motivo == "poor" then
 			local saldo = tonumber(LocalPlayer:GetAttribute("It_timetrial")) or 0
-			return string.format("cristais insuficientes — precisa %s, tem %d", tostring(preco or "?"), saldo)
+			return string.format(tr("cristais insuficientes — precisa %s, tem %d", "not enough trial crystals — need %s, have %d"), tostring(preco or "?"), saldo)
 		elseif motivo == "full" then
-			return "limite desse item atingido"
+			return tr("limite desse item atingido", "limit for this item reached")
 		elseif motivo == "max" then
-			return "já está no nível máximo"
+			return tr("já está no nível máximo", "already at max level")
 		end
-		return "não foi possível comprar (" .. motivo .. ")"
+		return tr("não foi possível comprar (", "could not buy (") .. motivo .. ")"
 	end
-	return "não foi possível comprar (" .. tostring(res) .. ")"
+	return tr("não foi possível comprar (", "could not buy (") .. tostring(res) .. ")"
 end
 
 local function comprarShopItem(id)
@@ -740,7 +854,7 @@ local function comprarShopItem(id)
 		return
 	end
 	if not ItemActionRemoto then
-		shopEstado.ultimoResultado = "ItemAction não encontrado"
+		shopEstado.ultimoResultado = tr("ItemAction não encontrado", "ItemAction not found")
 		return
 	end
 	local entry = nil
@@ -753,15 +867,15 @@ local function comprarShopItem(id)
 		end
 	end
 	if not entry then
-		shopEstado.ultimoResultado = "item desconhecido: " .. tostring(id)
+		shopEstado.ultimoResultado = tr("item desconhecido: ", "unknown item: ") .. tostring(id)
 		return
 	end
 	shopEstado.processando = true
-	shopEstado.ultimoResultado = "comprando " .. nomeItemShop(entry) .. "..."
+		shopEstado.ultimoResultado = tr("comprando ", "buying ") .. nomeItemShop(entry) .. "..."
 	local ok, res = pcall(function()
 		return ItemActionRemoto:InvokeServer("trialbuy", id)
 	end)
-	shopEstado.ultimoResultado = ok and textoRespostaShop(id, res, entry.price) or ("erro: " .. tostring(res):sub(1, 100))
+	shopEstado.ultimoResultado = ok and textoRespostaShop(id, res, entry.price) or (tr("erro: ", "error: ") .. tostring(res):sub(1, 100))
 	shopEstado.processando = false
 end
 
@@ -770,38 +884,38 @@ local function comprarTrialSpeed()
 		return
 	end
 	if not ItemActionRemoto then
-		shopEstado.ultimoResultado = "ItemAction não encontrado"
+		shopEstado.ultimoResultado = tr("ItemAction não encontrado", "ItemAction not found")
 		return
 	end
 	shopEstado.processando = true
-	shopEstado.ultimoResultado = "comprando melhoria de Trial Speed..."
+	shopEstado.ultimoResultado = tr("comprando melhoria de Trial Speed...", "buying Trial Speed upgrade...")
 	local ok, res = pcall(function()
 		return ItemActionRemoto:InvokeServer("trialspeed")
 	end)
 	if ok and type(res) == "table" and res.ok then
 		shopEstado.ultimoResultado = string.format(
-			"Trial Speed comprado ✔ — nível %s (restam %s cristais)",
+			tr("Trial Speed comprado ✔ — nível %s (restam %s cristais)", "Trial Speed bought ✔ — level %s (%s trial crystals left)"),
 			tostring(res.level or "?"), tostring(res.left or "?")
 		)
 	elseif ok and type(res) == "table" and res.reason == "poor" then
 		local speed = tonumber(LocalPlayer:GetAttribute("TrialSpeed")) or 0
 		local prox = ItemDataMod and ItemDataMod.TRIAL_SPEED and ItemDataMod.TRIAL_SPEED[speed + 1]
 		shopEstado.ultimoResultado = string.format(
-			"cristais insuficientes para o próximo Trial Speed%s",
-			prox and (" (precisa " .. tostring(prox.price or "?") .. ")") or ""
+			tr("cristais insuficientes para o próximo Trial Speed%s", "not enough trial crystals for the next Trial Speed%s"),
+			prox and (tr(" (precisa ", " (need ") .. tostring(prox.price or "?") .. ")") or ""
 		)
 	else
-		shopEstado.ultimoResultado = "não foi possível comprar Trial Speed: "
+		shopEstado.ultimoResultado = tr("não foi possível comprar Trial Speed: ", "could not buy Trial Speed: ")
 			.. (ok and (type(res) == "table" and tostring(res.reason or res.ok) or tostring(res)) or tostring(res))
 	end
 	shopEstado.processando = false
 end
 
-TabShop:CreateSection("Loja da Trial (cristais de trial)")
+TabShop:CreateSection(tr("Loja da Trial (cristais de trial)", "Trial Shop (trial crystals)"))
 
 local parShopStatus = TabShop:CreateParagraph({
-	Title = "Saldo e compras",
-	Text = "Aguardando...",
+	Title = tr("Saldo e compras", "Balance and purchases"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 if ItemDataMod and ItemDataMod.TRIAL_SHOP then
@@ -810,7 +924,7 @@ if ItemDataMod and ItemDataMod.TRIAL_SHOP then
 		local desc = DESC_SHOP[entry.id]
 			or ((ItemDataMod.byId[entry.give] and tostring(ItemDataMod.byId[entry.give].desc)) or "")
 		TabShop:CreateButton({
-			Name = string.format("Comprar %s — %d cristais", nome, tonumber(entry.price) or 0),
+			Name = string.format(tr("Comprar %s — %d cristais", "Buy %s — %d crystals"), nome, tonumber(entry.price) or 0),
 			Description = desc,
 			Callback = function()
 				comprarShopItem(entry.id)
@@ -819,16 +933,16 @@ if ItemDataMod and ItemDataMod.TRIAL_SHOP then
 	end
 else
 	TabShop:CreateParagraph({
-		Title = "Loja",
-		Text = "ItemData/TRIAL_SHOP não encontrado no cliente.",
+		Title = tr("Loja", "Shop"),
+		Text = tr("ItemData/TRIAL_SHOP não encontrado no cliente.", "ItemData/TRIAL_SHOP not found on the client."),
 	})
 end
 
-TabShop:CreateSection("Trial Speed (bônus permanente)")
+TabShop:CreateSection(tr("Trial Speed (bônus permanente)", "Trial Speed (permanent bonus)"))
 
 local btnTrialSpeed = TabShop:CreateButton({
-	Name = "Comprar próxima melhoria de Trial Speed",
-	Description = "Trial Speed I: 100 cristais | Trial Speed II: 500 cristais. O servidor cobra o próximo nível e não passa do máximo (2).",
+	Name = tr("Comprar próxima melhoria de Trial Speed", "Buy next Trial Speed upgrade"),
+	Description = tr("Trial Speed I: 100 cristais | Trial Speed II: 500 cristais. O servidor cobra o próximo nível e não passa do máximo (2).", "Trial Speed I: 100 crystals | Trial Speed II: 500 crystals. The server charges the next level and does not go past the max (2)."),
 	Callback = function()
 		comprarTrialSpeed()
 	end,
@@ -836,8 +950,11 @@ local btnTrialSpeed = TabShop:CreateButton({
 
 --[[ ===================== ABA CONFIGS (abaixo de Shop) ===================== ]]
 
+local NOME_TAB_CONFIGS = tr("Configs", "Settings")
+local NOME_INPUT_WEBHOOK = tr("URL do webhook do Discord", "Discord webhook URL")
+
 local TabConfigs = Window:CreateTab({
-	Name = "Configs",
+	Name = NOME_TAB_CONFIGS,
 	Icon = "6031734877", -- tune (chaves de ajuste)
 	ImageSource = "Custom",
 	ShowTitle = true,
@@ -856,7 +973,27 @@ if cfg.speedOn == nil then cfg.speedOn = false end
 if cfg.speedValor == nil then cfg.speedValor = 60 end
 if cfg.jumpOn == nil then cfg.jumpOn = false end
 if cfg.jumpValor == nil then cfg.jumpValor = 14 end
+if cfg.lang ~= "en" and cfg.lang ~= "pt" then cfg.lang = cfgPersist.lang end
 genv.PurpleFarmConfig = cfg
+
+TabConfigs:CreateSection(tr("Idioma do menu", "Menu language"))
+
+TabConfigs:CreateDropdown({
+	Name = tr("Idioma do painel", "Panel language"),
+	Description = tr("Escolha o idioma dos textos do menu do script.", "Choose the language of the script menu texts."),
+	Options = { "Português", "English" },
+	CurrentOption = { LANG == "en" and "English" or "Português" },
+	MultipleOptions = false,
+	SpecialType = nil,
+	Callback = function(opt)
+		local novo = (opt == "English") and "en" or "pt"
+		if novo ~= LANG then
+			cfg.lang = novo
+			cfgPersist.lang = novo
+			task.defer(recriarInterface)
+		end
+	end,
+}, "cfgIdioma")
 
 -- Remover névoa: zera fog + atmosfera (guarda os valores originais para restaurar)
 local fogOriginal = nil
@@ -982,11 +1119,11 @@ local function soltarPulo()
 	end
 end
 
-TabConfigs:CreateSection("Utilidades")
+TabConfigs:CreateSection(tr("Utilidades", "Utilities"))
 
 local toggleAntiAfk = TabConfigs:CreateToggle({
 	Name = "Anti AFK",
-	Description = "Aperta uma tecla neutra (F13/F14) a cada ~40s para não tomar AFK/reconexão.",
+	Description = tr("Aperta uma tecla neutra (F13/F14) a cada ~40s para não tomar AFK/reconexão.", "Presses a neutral key (F13/F14) about every 40s to avoid AFK/reconnect."),
 	CurrentValue = cfg.antiAfk == true,
 	Callback = function(v)
 		cfg.antiAfk = v
@@ -997,8 +1134,8 @@ local toggleAntiAfk = TabConfigs:CreateToggle({
 }, "cfgAntiAfk")
 
 local toggleFog = TabConfigs:CreateToggle({
-	Name = "Remover névoa (fog)",
-	Description = "Zera o fog e a atmosfera do mapa. Desligar restaura o original.",
+	Name = tr("Remover névoa (fog)", "Remove fog"),
+	Description = tr("Zera o fog e a atmosfera do mapa. Desligar restaura o original.", "Removes the map fog and atmosphere. Turning it off restores the original."),
 	CurrentValue = cfg.semFog == true,
 	Callback = function(v)
 		cfg.semFog = v
@@ -1006,11 +1143,11 @@ local toggleFog = TabConfigs:CreateToggle({
 	end,
 }, "cfgSemFog")
 
-TabConfigs:CreateSection("Movimento")
+TabConfigs:CreateSection(tr("Movimento", "Movement"))
 
 local toggleSpeed = TabConfigs:CreateToggle({
-	Name = "Aumentar velocidade",
-	Description = "Força o WalkSpeed no valor do slider abaixo.",
+	Name = tr("Aumentar velocidade", "Increase speed"),
+	Description = tr("Força o WalkSpeed no valor do slider abaixo.", "Forces WalkSpeed to the slider value below."),
 	CurrentValue = cfg.speedOn == true,
 	Callback = function(v)
 		cfg.speedOn = v
@@ -1023,7 +1160,7 @@ local toggleSpeed = TabConfigs:CreateToggle({
 }, "cfgSpeedOn")
 
 local sliderSpeed = TabConfigs:CreateSlider({
-	Name = "Velocidade (WalkSpeed)",
+	Name = tr("Velocidade (WalkSpeed)", "Speed (WalkSpeed)"),
 	Range = { 20, 200 },
 	Increment = 2,
 	CurrentValue = cfg.speedValor,
@@ -1036,8 +1173,8 @@ local sliderSpeed = TabConfigs:CreateSlider({
 }, "cfgSpeedValor")
 
 local toggleJump = TabConfigs:CreateToggle({
-	Name = "Pular mais alto",
-	Description = "Aumenta o JumpHeight no valor do slider abaixo.",
+	Name = tr("Pular mais alto", "Jump higher"),
+	Description = tr("Aumenta o JumpHeight no valor do slider abaixo.", "Increases JumpHeight to the slider value below."),
 	CurrentValue = cfg.jumpOn == true,
 	Callback = function(v)
 		cfg.jumpOn = v
@@ -1050,7 +1187,7 @@ local toggleJump = TabConfigs:CreateToggle({
 }, "cfgJumpOn")
 
 local sliderJump = TabConfigs:CreateSlider({
-	Name = "Altura do pulo (JumpHeight)",
+	Name = tr("Altura do pulo (JumpHeight)", "Jump height (JumpHeight)"),
 	Range = { 7, 60 },
 	Increment = 1,
 	CurrentValue = cfg.jumpValor,
@@ -1095,15 +1232,15 @@ local function coletarCodigos()
 
 	local linhas = {}
 	for i = 1, #CODIGOS_PARA_RESGATAR do
-		linhas[i] = "- " .. CODIGOS_PARA_RESGATAR[i] .. ": aguardando..."
+		linhas[i] = "- " .. CODIGOS_PARA_RESGATAR[i] .. tr(": aguardando...", ": waiting...")
 	end
 	mostrar(table.concat(linhas, "\n"))
 
 	local RedeemCode = game:GetService("ReplicatedStorage"):FindFirstChild("RedeemCode")
 	for i, codigo in ipairs(CODIGOS_PARA_RESGATAR) do
-		local situacao = "erro"
+		local situacao = tr("erro", "error")
 		if not RedeemCode then
-			situacao = "RedeemCode indisponível"
+			situacao = tr("RedeemCode indisponível", "RedeemCode unavailable")
 		else
 			for _ = 1, 3 do
 				local ok, res = pcall(function()
@@ -1111,28 +1248,28 @@ local function coletarCodigos()
 				end)
 				if ok and type(res) == "table" then
 					if res.ok then
-						situacao = "resgatado ✔"
+						situacao = tr("resgatado ✔", "redeemed ✔")
 						break
 					end
 					local motivo = res.reason
 					if motivo == "used" then
-						situacao = "já resgatado"
+						situacao = tr("já resgatado", "already redeemed")
 						break
 					elseif motivo == "invalid" then
-						situacao = "inválido"
+						situacao = tr("inválido", "invalid")
 						break
 					elseif motivo == "expired" then
-						situacao = "expirado"
+						situacao = tr("expirado", "expired")
 						break
 					elseif motivo == "fast" or motivo == "loading" then
-						situacao = (motivo == "fast") and "aguardando o servidor (fast)..." or "dados carregando..."
+						situacao = (motivo == "fast") and tr("aguardando o servidor (fast)...", "waiting for the server (fast)...") or tr("dados carregando...", "loading data...")
 						task.wait(motivo == "fast" and 1.6 or 2.2)
 					else
-						situacao = tostring(motivo or "erro")
+						situacao = tostring(motivo or tr("erro", "error"))
 						break
 					end
 				else
-					situacao = "erro: " .. tostring(res)
+					situacao = tr("erro: ", "error: ") .. tostring(res)
 					break
 				end
 			end
@@ -1146,19 +1283,19 @@ local function coletarCodigos()
 	resgatandoCodigos = false
 end
 
-TabConfigs:CreateSection("Códigos")
+TabConfigs:CreateSection(tr("Códigos", "Codes"))
 
 local botaoCodigos = TabConfigs:CreateButton({
-	Name = "Coletar todos os códigos",
-	Description = "Resgata: Release, SorryForShutdown, 4kCCU!, 2KCCU!",
+	Name = tr("Coletar todos os códigos", "Collect all codes"),
+	Description = tr("Resgata: Release, SorryForShutdown, 4kCCU!, 2KCCU!", "Redeems: Release, SorryForShutdown, 4kCCU!, 2KCCU!"),
 	Callback = function()
 		task.spawn(coletarCodigos)
 	end,
 })
 
 parCodigos = TabConfigs:CreateParagraph({
-	Title = "Códigos",
-	Text = "Clique em \"Coletar todos os códigos\" para resgatar os 4 códigos da lista.",
+	Title = tr("Códigos", "Codes"),
+	Text = tr("Clique em \"Coletar todos os códigos\" para resgatar os 4 códigos da lista.", "Click \"Collect all codes\" to redeem the 4 codes in the list."),
 })
 
 --[[ ---------- Webhook (aba Configs): avisos no Discord ---------- ]]
@@ -1193,15 +1330,15 @@ local function notificarMudancaWebhook()
 	end
 end
 
-TabConfigs:CreateSection("Webhook (notificações no Discord)")
+TabConfigs:CreateSection(tr("Webhook (notificações no Discord)", "Webhook (Discord notifications)"))
 
 -- O CreateInput da Luna tem um bug de layout com texto longo: a caixa cresce por
 -- cima do título/descrição e a URL fica ilegível. Criamos o elemento pelo Luna só
 -- para reservar o espaço na lista e redesenhamos o conteúdo com um TextBox
 -- full-width que corta a URL dentro da própria caixa.
 local inputWebhook = TabConfigs:CreateInput({
-	Name = "URL do webhook do Discord",
-	Description = "Cole a URL do webhook do seu canal do Discord.",
+	Name = NOME_INPUT_WEBHOOK,
+	Description = tr("Cole a URL do webhook do seu canal do Discord.", "Paste the webhook URL of your Discord channel."),
 	PlaceholderText = "https://discord.com/api/webhooks/...",
 	CurrentValue = "",
 	RemoveTextAfterFocusLost = false,
@@ -1214,15 +1351,20 @@ local campoWebhookBox = nil
 
 local function montarCampoWebhook()
 	local main = acharJanelaLuna()
-	local elements = main and main:FindFirstChild("Elements")
-	local inter = elements and elements:FindFirstChild("Interactions")
-	local page = inter and inter:FindFirstChild("Configs")
+	-- Usa a página da própria aba Configs (evita colisão de nome com a página
+	-- "Settings" nativa da Luna quando o idioma é inglês).
+	local page = TabConfigs and TabConfigs.Page
+	if not page then
+		local elements = main and main:FindFirstChild("Elements")
+		local inter = elements and elements:FindFirstChild("Interactions")
+		page = inter and inter:FindFirstChild(NOME_TAB_CONFIGS)
+	end
 	if not page then
 		return false
 	end
 	local frame = nil
 	for _, c in ipairs(page:GetChildren()) do
-		if c:IsA("Frame") and c.Name == "URL do webhook do Discord" then
+		if c:IsA("Frame") and c.Name == NOME_INPUT_WEBHOOK then
 			frame = c
 			break
 		end
@@ -1255,7 +1397,7 @@ local function montarCampoWebhook()
 	titulo.TextSize = 15
 	titulo.TextColor3 = Color3.fromRGB(235, 235, 240)
 	titulo.TextXAlignment = Enum.TextXAlignment.Left
-	titulo.Text = "URL do webhook do Discord"
+	titulo.Text = NOME_INPUT_WEBHOOK
 	titulo.ZIndex = 152
 	titulo.Parent = frame
 
@@ -1269,7 +1411,7 @@ local function montarCampoWebhook()
 	desc.TextColor3 = Color3.fromRGB(200, 200, 212)
 	desc.TextXAlignment = Enum.TextXAlignment.Left
 	desc.TextTruncate = Enum.TextTruncate.AtEnd
-	desc.Text = "Cole a URL do webhook do seu canal (Configurações do canal > Integrações > Webhooks)."
+	desc.Text = tr("Cole a URL do webhook do seu canal (Configurações do canal > Integrações > Webhooks).", "Paste your channel's webhook URL (Channel Settings > Integrations > Webhooks).")
 	desc.ZIndex = 152
 	desc.Parent = frame
 
@@ -1337,8 +1479,8 @@ if not montarCampoWebhook() then
 end
 
 local toggleWebhook = TabConfigs:CreateToggle({
-	Name = "Webhook ligado",
-	Description = "Liga/desliga todos os avisos no webhook.",
+	Name = tr("Webhook ligado", "Webhook enabled"),
+	Description = tr("Liga/desliga todos os avisos no webhook.", "Turns all webhook notifications on/off."),
 	CurrentValue = cfgWebhook.ativo == true,
 	Callback = function(v)
 		cfgWebhook.ativo = v == true
@@ -1347,8 +1489,8 @@ local toggleWebhook = TabConfigs:CreateToggle({
 }, "cfgWebhookAtivo")
 
 local toggleWebhookPets = TabConfigs:CreateToggle({
-	Name = "Avisar pets míticos / secret",
-	Description = "Manda mensagem quando você tira um pet Mítico+ (rank 5+) ou secret.",
+	Name = tr("Avisar pets míticos / secret", "Notify mythic / secret pets"),
+	Description = tr("Manda mensagem quando você tira um pet Mítico+ (rank 5+) ou secret.", "Sends a message when you pull a Mythic+ pet (rank 5+) or a secret pet."),
 	CurrentValue = cfgWebhook.pets == true,
 	Callback = function(v)
 		cfgWebhook.pets = v == true
@@ -1356,8 +1498,8 @@ local toggleWebhookPets = TabConfigs:CreateToggle({
 }, "cfgWebhookPets")
 
 local toggleWebhookTrial = TabConfigs:CreateToggle({
-	Name = "Avisar resultado da trial",
-	Description = "Manda o resultado da trial: vitória/derrota, sala (wave) alcançada, tempo, dano e Yen farmado.",
+	Name = tr("Avisar resultado da trial", "Notify trial result"),
+	Description = tr("Manda o resultado da trial: vitória/derrota, sala (wave) alcançada, tempo, dano e Yen farmado.", "Sends the trial result: win/loss, room (wave) reached, time, damage and Yen farmed."),
 	CurrentValue = cfgWebhook.trial == true,
 	Callback = function(v)
 		cfgWebhook.trial = v == true
@@ -1365,8 +1507,8 @@ local toggleWebhookTrial = TabConfigs:CreateToggle({
 }, "cfgWebhookTrial")
 
 local toggleWebhookLevel = TabConfigs:CreateToggle({
-	Name = "Avisar level up do personagem",
-	Description = "Manda mensagem quando o seu personagem sobe de nível.",
+	Name = tr("Avisar level up do personagem", "Notify character level up"),
+	Description = tr("Manda mensagem quando o seu personagem sobe de nível.", "Sends a message when your character levels up."),
 	CurrentValue = cfgWebhook.level == true,
 	Callback = function(v)
 		cfgWebhook.level = v == true
@@ -1374,8 +1516,8 @@ local toggleWebhookLevel = TabConfigs:CreateToggle({
 }, "cfgWebhookLevel")
 
 local botaoTestarWebhook = TabConfigs:CreateButton({
-	Name = "Enviar teste no webhook",
-	Description = "Envia uma mensagem de teste com a imagem do banner para confirmar que a URL está certa.",
+	Name = tr("Enviar teste no webhook", "Send webhook test"),
+	Description = tr("Envia uma mensagem de teste com a imagem do banner para confirmar que a URL está certa.", "Sends a test message with the banner image to confirm the URL is correct."),
 	Callback = function()
 		local texto = campoWebhookBox and campoWebhookBox.Text
 		if type(texto) == "string" and limparUrlWebhook(texto) ~= "" then
@@ -1398,8 +1540,8 @@ local botaoTestarWebhook = TabConfigs:CreateButton({
 })
 
 local parWebhookStatus = TabConfigs:CreateParagraph({
-	Title = "Status do Webhook",
-	Text = "Aguardando...",
+	Title = tr("Status do Webhook", "Webhook Status"),
+	Text = tr("Aguardando...", "Waiting..."),
 })
 
 table.insert(monitorados, { elem = toggleWebhook, get = function() return cfgWebhook.ativo == true end })
@@ -1414,6 +1556,14 @@ local API = {
 	tabTrial = TabTrial,
 	tabConfigs = TabConfigs,
 	tabShop = TabShop,
+	lang = LANG,
+	mudarIdioma = function(novo)
+		if (novo == "en" or novo == "pt") and novo ~= LANG then
+			cfg.lang = novo
+			cfgPersist.lang = novo
+			task.defer(recriarInterface)
+		end
+	end,
 	configs = cfg,
 	codigos = CODIGOS_PARA_RESGATAR,
 	coletarCodigos = coletarCodigos,
@@ -1512,19 +1662,19 @@ task.spawn(function()
 		if at and parTrialStatus then
 			local texto
 			if at.estado.emTrial then
-				local alvo = at.estado.boss and ("boss: " .. at.estado.boss.Name) or "sem inimigos"
+				local alvo = at.estado.boss and ("boss: " .. at.estado.boss.Name) or tr("sem inimigos", "no enemies")
 				texto = string.format(
-					"Na trial | fase: %s | sala: %s | inimigos: %d | %s | %s",
+					tr("Na trial | fase: %s | sala: %s | inimigos: %d | %s | %s", "In trial | phase: %s | room: %s | enemies: %d | %s | %s"),
 					tostring(at.estado.fase or "?"),
 					tostring(at.estado.sala or 0),
 					at.estado.inimigos or 0,
 					alvo,
-					at.estado.alvoFlutuar and "flutuando embaixo do chão" or "fora do chão"
+					at.estado.alvoFlutuar and tr("flutuando embaixo do chão", "floating under the floor") or tr("fora do chão", "above the floor")
 				)
 			else
-				texto = "Fora da trial. " .. (at.estado.ligado and "Auto Trial armado: entro quando a trial abrir." or "Auto Trial desligado.")
+				texto = tr("Fora da trial. ", "Outside the trial. ") .. (at.estado.ligado and tr("Auto Trial armado: entro quando a trial abrir.", "Auto Trial armed: I enter when the trial opens.") or tr("Auto Trial desligado.", "Auto Trial off."))
 				if at.estado.retorno then
-					texto = texto .. " | voltando para a posição de antes da trial..."
+					texto = texto .. tr(" | voltando para a posição de antes da trial...", " | returning to the position from before the trial...")
 				end
 			end
 			if texto ~= ultimoStatusTrial then
@@ -1541,22 +1691,22 @@ task.spawn(function()
 			local e = aq.estado
 			local texto
 			if not e.ligado then
-				texto = "Auto Quest desligado."
+				texto = tr("Auto Quest desligado.", "Auto Quest off.")
 			else
 				local sis = e.sistema
 				if not sis then
-					texto = string.format("Mundo %s: %s", tostring(e.mundo), tostring(e.status))
+					texto = string.format(tr("Mundo %s: %s", "World %s: %s"), tostring(e.mundo), trStatus(e.status))
 				else
 					texto = string.format(
-						"%s | %s | etapa %s/%s%s | %s | %s | %s",
+						tr("%s | %s | etapa %s/%s%s | %s | %s | %s", "%s | %s | stage %s/%s%s | %s | %s | %s"),
 						sis.mundo,
 						tostring(e.estadoQuest or "none"),
 						tostring(e.stage or "?"),
 						tostring(sis.dados and #sis.dados.stages or "?"),
 						e.titulo and (" — " .. e.titulo) or "",
-						e.progressoTexto ~= "" and e.progressoTexto or "-",
-						e.status or "",
-						e.dentro and "embaixo do chão" or "fora do chão"
+						e.progressoTexto ~= "" and trStatus(e.progressoTexto) or "-",
+						trStatus(e.status or ""),
+						e.dentro and tr("embaixo do chão", "under the floor") or tr("fora do chão", "above the floor")
 					)
 				end
 			end
@@ -1573,16 +1723,16 @@ task.spawn(function()
 		if ae and parEggStatus then
 			local e = ae.estado
 			local texto = string.format(
-				"Mundo: %s | %s | custo: %d %s | saldo: %d %s | inventário: %s | giros: %d | %s",
+				tr("Mundo: %s | %s | custo: %d %s | saldo: %d %s | inventário: %s | giros: %d | %s", "World: %s | %s | cost: %d %s | balance: %d %s | inventory: %s | spins: %d | %s"),
 				nomeDoBannerAtual(),
-				e.ligado and "GIRANDO" or "parado",
+				e.ligado and tr("GIRANDO", "SPINNING") or tr("parado", "stopped"),
 				e.custo or 0,
 				tostring(e.moeda or "Yen"),
 				e.saldo or 0,
 				tostring(e.moeda or "Yen"),
 				tostring(e.inventario or "?"),
 				e.giros or 0,
-				tostring(e.status or "")
+				trStatus(e.status or "")
 			)
 			if texto ~= ultimoStatusEgg then
 				ultimoStatusEgg = texto
@@ -1597,13 +1747,13 @@ task.spawn(function()
 			local e = ae.estado or {}
 			local alvo = ae.petAlvo and ae.petAlvo() or nil
 			local texto = string.format(
-				"Auto fusão: %s | alvo: %s | comida usada: %d | fusões: %d | última: %s | %s",
-				(ae.config and ae.config.AutoFusao) and "LIGADA" or "desligada",
-				alvo and alvo.rotulo or "nenhum selecionado",
+				tr("Auto fusão: %s | alvo: %s | comida usada: %d | fusões: %d | última: %s | %s", "Auto fuse: %s | target: %s | food used: %d | fusions: %d | last: %s | %s"),
+				(ae.config and ae.config.AutoFusao) and tr("LIGADA", "ON") or tr("desligada", "off"),
+				alvo and alvo.rotulo or tr("nenhum selecionado", "none selected"),
 				tostring(e.petsComidos or 0),
 				tostring(e.fusoes or 0),
-				tostring(e.ultimaFusao or "nenhuma ainda"),
-				tostring(e.statusFusao or "")
+				trStatus(e.ultimaFusao or tr("nenhuma ainda", "none yet")),
+				trStatus(e.statusFusao or "")
 			)
 			if texto ~= ultimoStatusFusao then
 				ultimoStatusFusao = texto
@@ -1620,16 +1770,16 @@ task.spawn(function()
 			if wn and type(wn) == "table" then
 				local we = wn.estado or {}
 				texto = string.format(
-					"URL: %s | webhook: %s | envios: %d | falhas: %d | último envio: %s | %s",
-					urlWebhookValida(cfgWebhook.url) and "configurada ✔" or "NÃO configurada (cole a URL acima)",
-					cfgWebhook.ativo == true and "LIGADO" or "desligado",
+					tr("URL: %s | webhook: %s | envios: %d | falhas: %d | último envio: %s | %s", "URL: %s | webhook: %s | sent: %d | failures: %d | last sent: %s | %s"),
+					urlWebhookValida(cfgWebhook.url) and tr("configurada ✔", "configured ✔") or tr("NÃO configurada (cole a URL acima)", "NOT configured (paste URL above)"),
+					cfgWebhook.ativo == true and tr("LIGADO", "ON") or tr("desligado", "off"),
 					tonumber(we.enviadas) or 0,
 					tonumber(we.falhas) or 0,
 					(we.ultimoEnvio and we.ultimoEnvio ~= "") and tostring(we.ultimoEnvio) or "-",
-					tostring(we.status or "")
+					trStatus(we.status or "")
 				)
 			else
-				texto = "WebhookNotify não está carregado (rode/recarregue o webhook_notify.luau)."
+				texto = tr("WebhookNotify não está carregado (rode/recarregue o webhook_notify.luau).", "WebhookNotify is not loaded (run/reload webhook_notify.luau).")
 			end
 			if texto ~= ultimoStatusWebhook then
 				ultimoStatusWebhook = texto
@@ -1646,11 +1796,11 @@ task.spawn(function()
 			local maxSpeed = (ItemDataMod and ItemDataMod.TRIAL_SPEED and #ItemDataMod.TRIAL_SPEED) or 2
 			local prox = ItemDataMod and ItemDataMod.TRIAL_SPEED and ItemDataMod.TRIAL_SPEED[speed + 1]
 			local texto = string.format(
-				"Cristais de trial: %d | Trial Speed: %d/%d%s | poções: pot_yen=%d pot_dmg=%d pot_luck=%d | última compra: %s",
+				tr("Cristais de trial: %d | Trial Speed: %d/%d%s | poções: pot_yen=%d pot_dmg=%d pot_luck=%d | última compra: %s", "Trial crystals: %d | Trial Speed: %d/%d%s | potions: pot_yen=%d pot_dmg=%d pot_luck=%d | last purchase: %s"),
 				cristais,
 				speed,
 				maxSpeed,
-				prox and (" (próximo: " .. tostring(prox.name) .. " — " .. tostring(prox.price) .. " cristais)") or " (MÁXIMO)",
+				prox and (tr(" (próximo: ", " (next: ") .. tostring(prox.name) .. " — " .. tostring(prox.price) .. tr(" cristais)", " crystals)")) or tr(" (MÁXIMO)", " (MAX)"),
 				tonumber(LocalPlayer:GetAttribute("It_trial_yen")) or 0,
 				tonumber(LocalPlayer:GetAttribute("It_trial_dmg")) or 0,
 				tonumber(LocalPlayer:GetAttribute("It_trial_luck")) or 0,
@@ -1675,3 +1825,14 @@ task.spawn(function()
 end)
 
 print("[PurpleFarm] GUI carregada (tema preto + roxo).")
+end
+
+local okLoad, carregada = pcall(function()
+	return loadstring(game:HttpGet(URL_LUNA, true))()
+end)
+if not okLoad or not carregada then
+	warn("[PurpleFarm] Falha ao carregar a Luna: " .. tostring(carregada))
+	return
+end
+Luna = carregada
+construir()
