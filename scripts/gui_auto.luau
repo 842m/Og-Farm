@@ -1233,12 +1233,187 @@ table.insert(monitorados, { elem = toggleWebhookPets, get = function() return cf
 table.insert(monitorados, { elem = toggleWebhookTrial, get = function() return cfgWebhook.trial == true end })
 table.insert(monitorados, { elem = toggleWebhookLevel, get = function() return cfgWebhook.level == true end })
 
+--[[ ===================== ABA SHOP (loja da trial com cristais de trial) ===================== ]]
+-- Usa os mesmos remotes da loja do Urahara:
+--   ItemAction:InvokeServer("trialbuy", idDoItem)   -> compra 1 poção da TRIAL_SHOP
+--   ItemAction:InvokeServer("trialspeed")          -> compra o próximo nível de Trial Speed
+-- O servidor valida saldo, limite de itens e o teto de Trial Speed.
+
+local TabShop = Window:CreateTab({
+	Name = "Shop",
+	Icon = "6031265976", -- shopping_cart
+	ImageSource = "Custom",
+	ShowTitle = true,
+})
+
+local RS_GUI = game:GetService("ReplicatedStorage")
+local ItemActionRemoto = RS_GUI:FindFirstChild("ItemAction")
+local ItemDataMod = nil
+do
+	local sl = RS_GUI:FindFirstChild("SharedList")
+	local lista = sl and sl:FindFirstChild("List")
+	local idm = lista and lista:FindFirstChild("ItemData")
+	if idm then
+		local ok, res = pcall(require, idm)
+		if ok and type(res) == "table" then
+			ItemDataMod = res
+		end
+	end
+end
+
+local shopEstado = {
+	processando = false,
+	ultimoResultado = "nenhuma compra ainda",
+}
+
+local DESC_SHOP = {
+	pot_yen = "Yen Boost (5 min): aumenta o Yen ganho em 15% por 5 minutos.",
+	pot_dmg = "DMG Boost (5 min): aumenta o dano em 15% por 5 minutos.",
+	pot_luck = "Luck Boost (5 min): dá +1 de sorte por 5 minutos.",
+}
+
+local function nomeItemShop(entry)
+	local by = ItemDataMod and ItemDataMod.byId
+	local item = by and (by[entry.give] or by[entry.id])
+	return item and tostring(item.name) or tostring(entry.give or entry.id)
+end
+
+local function textoRespostaShop(id, res, preco)
+	if type(res) == "table" then
+		if res.ok then
+			local nome = id
+			local left = res.left
+			local have = res.have
+			if ItemDataMod and ItemDataMod.TRIAL_SHOP then
+				for _, e in ipairs(ItemDataMod.TRIAL_SHOP) do
+					if e.id == id then
+						nome = nomeItemShop(e)
+						break
+					end
+				end
+			end
+			return string.format("%s comprado ✔ — você tem %s (restam %s cristais)", nome, tostring(have or "?"), tostring(left or "?"))
+		end
+		local motivo = tostring(res.reason or "erro")
+		if motivo == "poor" then
+			local saldo = tonumber(LocalPlayer:GetAttribute("It_timetrial")) or 0
+			return string.format("cristais insuficientes — precisa %s, tem %d", tostring(preco or "?"), saldo)
+		elseif motivo == "full" then
+			return "limite desse item atingido"
+		elseif motivo == "max" then
+			return "já está no nível máximo"
+		end
+		return "não foi possível comprar (" .. motivo .. ")"
+	end
+	return "não foi possível comprar (" .. tostring(res) .. ")"
+end
+
+local function comprarShopItem(id)
+	if shopEstado.processando then
+		return
+	end
+	if not ItemActionRemoto then
+		shopEstado.ultimoResultado = "ItemAction não encontrado"
+		return
+	end
+	local entry = nil
+	if ItemDataMod and ItemDataMod.TRIAL_SHOP then
+		for _, e in ipairs(ItemDataMod.TRIAL_SHOP) do
+			if e.id == id then
+				entry = e
+				break
+			end
+		end
+	end
+	if not entry then
+		shopEstado.ultimoResultado = "item desconhecido: " .. tostring(id)
+		return
+	end
+	shopEstado.processando = true
+	shopEstado.ultimoResultado = "comprando " .. nomeItemShop(entry) .. "..."
+	local ok, res = pcall(function()
+		return ItemActionRemoto:InvokeServer("trialbuy", id)
+	end)
+	shopEstado.ultimoResultado = ok and textoRespostaShop(id, res, entry.price) or ("erro: " .. tostring(res):sub(1, 100))
+	shopEstado.processando = false
+end
+
+local function comprarTrialSpeed()
+	if shopEstado.processando then
+		return
+	end
+	if not ItemActionRemoto then
+		shopEstado.ultimoResultado = "ItemAction não encontrado"
+		return
+	end
+	shopEstado.processando = true
+	shopEstado.ultimoResultado = "comprando melhoria de Trial Speed..."
+	local ok, res = pcall(function()
+		return ItemActionRemoto:InvokeServer("trialspeed")
+	end)
+	if ok and type(res) == "table" and res.ok then
+		shopEstado.ultimoResultado = string.format(
+			"Trial Speed comprado ✔ — nível %s (restam %s cristais)",
+			tostring(res.level or "?"), tostring(res.left or "?")
+		)
+	elseif ok and type(res) == "table" and res.reason == "poor" then
+		local speed = tonumber(LocalPlayer:GetAttribute("TrialSpeed")) or 0
+		local prox = ItemDataMod and ItemDataMod.TRIAL_SPEED and ItemDataMod.TRIAL_SPEED[speed + 1]
+		shopEstado.ultimoResultado = string.format(
+			"cristais insuficientes para o próximo Trial Speed%s",
+			prox and (" (precisa " .. tostring(prox.price or "?") .. ")") or ""
+		)
+	else
+		shopEstado.ultimoResultado = "não foi possível comprar Trial Speed: "
+			.. (ok and (type(res) == "table" and tostring(res.reason or res.ok) or tostring(res)) or tostring(res))
+	end
+	shopEstado.processando = false
+end
+
+TabShop:CreateSection("Loja da Trial (cristais de trial)")
+
+local parShopStatus = TabShop:CreateParagraph({
+	Title = "Saldo e compras",
+	Text = "Aguardando...",
+})
+
+if ItemDataMod and ItemDataMod.TRIAL_SHOP then
+	for _, entry in ipairs(ItemDataMod.TRIAL_SHOP) do
+		local nome = nomeItemShop(entry)
+		local desc = DESC_SHOP[entry.id]
+			or ((ItemDataMod.byId[entry.give] and tostring(ItemDataMod.byId[entry.give].desc)) or "")
+		TabShop:CreateButton({
+			Name = string.format("Comprar %s — %d cristais", nome, tonumber(entry.price) or 0),
+			Description = desc,
+			Callback = function()
+				comprarShopItem(entry.id)
+			end,
+		})
+	end
+else
+	TabShop:CreateParagraph({
+		Title = "Loja",
+		Text = "ItemData/TRIAL_SHOP não encontrado no cliente.",
+	})
+end
+
+TabShop:CreateSection("Trial Speed (bônus permanente)")
+
+local btnTrialSpeed = TabShop:CreateButton({
+	Name = "Comprar próxima melhoria de Trial Speed",
+	Description = "Trial Speed I: 100 cristais | Trial Speed II: 500 cristais. O servidor cobra o próximo nível e não passa do máximo (2).",
+	Callback = function()
+		comprarTrialSpeed()
+	end,
+})
+
 local API = {
 	window = Window,
 	tab = Tab,
 	tabEggs = TabEggs,
 	tabTrial = TabTrial,
 	tabConfigs = TabConfigs,
+	tabShop = TabShop,
 	configs = cfg,
 	codigos = CODIGOS_PARA_RESGATAR,
 	coletarCodigos = coletarCodigos,
@@ -1249,6 +1424,12 @@ local API = {
 		lunaInput = inputWebhook,
 		testar = botaoTestarWebhook,
 		config = cfgWebhook,
+	},
+	shop = {
+		estado = shopEstado,
+		comprar = comprarShopItem,
+		comprarSpeed = comprarTrialSpeed,
+		itemData = ItemDataMod,
 	},
 	toggles = {
 		ataque = toggleAtaque,
@@ -1312,6 +1493,7 @@ local ultimoStatusQuest = nil
 local ultimoStatusEgg = nil
 local ultimoStatusFusao = nil
 local ultimoStatusWebhook = nil
+local ultimoStatusShop = nil
 local proximoRefreshPets = 0
 task.spawn(function()
 	while genv.AutoGui == API do
@@ -1453,6 +1635,31 @@ task.spawn(function()
 				ultimoStatusWebhook = texto
 				pcall(function()
 					parWebhookStatus:Set({ Text = texto })
+				end)
+			end
+		end
+
+		-- Status da loja na aba Shop (cristais, Trial Speed, poções e última compra)
+		if parShopStatus then
+			local cristais = tonumber(LocalPlayer:GetAttribute("It_timetrial")) or 0
+			local speed = tonumber(LocalPlayer:GetAttribute("TrialSpeed")) or 0
+			local maxSpeed = (ItemDataMod and ItemDataMod.TRIAL_SPEED and #ItemDataMod.TRIAL_SPEED) or 2
+			local prox = ItemDataMod and ItemDataMod.TRIAL_SPEED and ItemDataMod.TRIAL_SPEED[speed + 1]
+			local texto = string.format(
+				"Cristais de trial: %d | Trial Speed: %d/%d%s | poções: pot_yen=%d pot_dmg=%d pot_luck=%d | última compra: %s",
+				cristais,
+				speed,
+				maxSpeed,
+				prox and (" (próximo: " .. tostring(prox.name) .. " — " .. tostring(prox.price) .. " cristais)") or " (MÁXIMO)",
+				tonumber(LocalPlayer:GetAttribute("It_trial_yen")) or 0,
+				tonumber(LocalPlayer:GetAttribute("It_trial_dmg")) or 0,
+				tonumber(LocalPlayer:GetAttribute("It_trial_luck")) or 0,
+				tostring(shopEstado.ultimoResultado)
+			)
+			if texto ~= ultimoStatusShop then
+				ultimoStatusShop = texto
+				pcall(function()
+					parShopStatus:Set({ Text = texto })
 				end)
 			end
 		end
