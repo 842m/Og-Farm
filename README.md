@@ -65,13 +65,17 @@ og-farm-github/
 2. Abra o painel **OG FARM** e configure pelos toggles (eles ficam sincronizados com as teclas X/C).
 
 ### Usando o loader
-Depois de publicar o repositório, edite o `loader.luau` e troque:
+O `loader.luau` já está configurado para este repositório. Basta executar no executor:
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/842m/Og-Farm/main/loader.luau"))()
 ```
 
-pelos seus dados do GitHub. Depois é só executar o `loader.luau` no executor.
+Se você fizer fork ou mudar de repositório, troque no `loader.luau`:
+
+```lua
+local BASE = "https://raw.githubusercontent.com/842m/Og-Farm/main/"
+```
 
 ## Banner do webhook
 O `webhook_notify.luau` procura o arquivo `ogfarm_banner.b64` na **workspace do executor** (`readfile("ogfarm_banner.b64")`) e envia a imagem anexada em cada mensagem (assim o Discord sempre exibe o banner, sem depender de hospedagem externa).

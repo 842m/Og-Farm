@@ -3,11 +3,11 @@
     ---------------------------------------------------------------------------
     Carrega todos os scripts do repositório no GitHub, na ordem correta.
 
-    Depois de publicar no GitHub, troque SEU_USUARIO e SEU_REPO pelos seus dados
-    (ou troque a URL base por outra URL raw onde os scripts estiverem hospedados).
+    Uso no executor:
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/842m/Og-Farm/main/loader.luau"))()
 ]]
 
-local BASE = "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/"
+local BASE = "https://raw.githubusercontent.com/842m/Og-Farm/main/"
 
 local ARQUIVOS = {
 	"scripts/auto_ataque_pets.luau",
@@ -22,7 +22,7 @@ local ARQUIVOS = {
 for _, caminho in ipairs(ARQUIVOS) do
 	local url = BASE .. caminho
 	local ok, codigo = pcall(function()
-		return game:HttpGet(url, true)
+		return game:HttpGet(url)
 	end)
 	if ok and type(codigo) == "string" and #codigo > 0 then
 		local fn, erro = loadstring(codigo, caminho)

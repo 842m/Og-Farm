@@ -33,6 +33,9 @@ local CONFIG = {
 	EsperaAntesPortal = 4, -- s sem inimigos para tentar o portal
 	IntervaloPortal = 2.5, -- s entre tentativas de encostar no portal
 	AutoBotao = true, -- aperta botões (ProximityPrompt / ClickDetector) que aparecem no trial
+	VoltarParaIlha = true, -- ao terminar a trial, volta para onde o personagem estava antes
+	EsperaVoltar = 1.6, -- s depois de sair da trial antes de teleportar de volta (deixa o servidor terminar a saída)
+	TentativasVoltar = 4, -- quantas vezes tenta o TP de volta se o servidor puxar o personagem de novo
 	Debug = true, -- logs no console
 }
 
@@ -75,7 +78,26 @@ local estado = {
 	botaoFire = 0,
 	ultimoBotao = {}, -- [instancia] = os.clock()
 	dentro = false,
+	-- Retorno para a posição de antes da trial
+	ilhaSalva = nil, -- { cframe = CFrame, world, salvoEm, origem } salva antes de ir para o lobby/entrar na trial
+	retorno = nil, -- { cframe = CFrame destino, ate = os.clock() + espera, tentativas = n }
+	ultimaPosSegura = nil, -- { cframe, world } última posição em pé (sólida) fora da área da trial
+	ultimoChecaPos = 0,
+	ultimoResgate = 0,
 }
+
+-- Recupera a posição salva antes da trial (persistida entre reloads do script)
+do
+	local salvo = genv.PurpleFarmTrialRetorno
+	if type(salvo) == "table" and typeof(salvo.cframe) == "CFrame" then
+		estado.ilhaSalva = {
+			cframe = salvo.cframe,
+			world = salvo.world,
+			salvoEm = salvo.salvoEm,
+			origem = "reload",
+		}
+	end
+end
 
 local function log(mensagem)
 	if CONFIG.Debug then
@@ -131,6 +153,185 @@ end
 local function personagemHRP()
 	local ch = LocalPlayer.Character
 	return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+--[[ ===================== VOLTAR PARA A POSIÇÃO DE ANTES DA TRIAL ===================== ]]
+
+local function posNaAreaTrial(pos)
+	-- lobby da trial (X≈31500, Y≈1000) e salas (X≈33000, Y≈999) ficam nessa região
+	return pos.X > 31000 or pos.Y > 600
+end
+
+local function limparIlhaSalva()
+	estado.ilhaSalva = nil
+	genv.PurpleFarmTrialRetorno = nil
+end
+
+local function salvarIlha(cframe, origem)
+	if estado.ilhaSalva then
+		return
+	end
+	estado.ilhaSalva = {
+		cframe = cframe,
+		world = LocalPlayer:GetAttribute("World"),
+		salvoEm = os.clock(),
+		origem = origem or "?",
+	}
+	genv.PurpleFarmTrialRetorno = estado.ilhaSalva
+	log(string.format(
+		"posição de antes da trial salva (%s): %.0f,%.0f,%.0f (World=%s)",
+		tostring(origem or "?"),
+		cframe.Position.X,
+		cframe.Position.Y,
+		cframe.Position.Z,
+		tostring(LocalPlayer:GetAttribute("World"))
+	))
+end
+
+-- Guarda a última posição em pé (em chão sólido) fora da área da trial
+local function guardarPosicaoSegura(hrp)
+	local ch = LocalPlayer.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum then
+		return
+	end
+	if LocalPlayer:GetAttribute("InTrial") == true then
+		return
+	end
+	local pos = hrp.Position
+	if posNaAreaTrial(pos) then
+		return
+	end
+	if hum.FloorMaterial == Enum.Material.Air then
+		return
+	end
+	estado.ultimaPosSegura = {
+		cframe = hrp.CFrame,
+		world = LocalPlayer:GetAttribute("World"),
+		salvoEm = os.clock(),
+	}
+end
+
+-- Salva a melhor posição disponível para voltar depois da trial:
+-- se estiver embaixo do chão (ex.: AutoQuest) ou sem chão por perto, usa a última
+-- posição em pé; se estiver no chão (ou flutuando na estação do AutoEgg), usa a atual.
+local function salvarMelhorPosicao(origem)
+	local hrp = personagemHRP()
+	if not hrp then
+		return
+	end
+	local pos = hrp.Position
+	local ch = LocalPlayer.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if posNaAreaTrial(pos) then
+		if estado.ultimaPosSegura then
+			salvarIlha(estado.ultimaPosSegura.cframe, origem .. " (última posição segura)")
+		end
+		return
+	end
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	if ch then
+		rp.FilterDescendantsInstances = { ch }
+	end
+	local hitBaixo = workspace:Raycast(pos, Vector3.new(0, -8, 0), rp)
+	local noChao = hum ~= nil and hum.FloorMaterial ~= Enum.Material.Air
+	if noChao or hitBaixo then
+		salvarIlha(hrp.CFrame, origem)
+	elseif estado.ultimaPosSegura then
+		salvarIlha(estado.ultimaPosSegura.cframe, origem .. " (última posição segura)")
+	else
+		salvarIlha(hrp.CFrame, origem)
+	end
+end
+
+-- Teleporta de volta para a posição salva assim que o tempo de espera passar.
+-- Confere se chegou; se o servidor/algum script puxar de volta, tenta de novo.
+local function processarRetorno()
+	local r = estado.retorno
+	if not r then
+		return
+	end
+	if LocalPlayer:GetAttribute("InTrial") == true then
+		estado.retorno = nil
+		return
+	end
+	local agora = os.clock()
+	if agora < r.ate then
+		return
+	end
+	local hrp = personagemHRP()
+	if not hrp then
+		return
+	end
+	if (hrp.Position - r.cframe.Position).Magnitude <= 6 then
+		if r.confirmou then
+			-- ficou parado no destino na checagem anterior e continua aqui: chegou de verdade
+			log("voltou para a posição de antes da trial.")
+			estado.retorno = nil
+			limparIlhaSalva()
+		else
+			-- confirma de novo daqui a 0.6s (caso o servidor ainda esteja terminando de tirar da trial)
+			r.confirmou = true
+			r.ate = agora + 0.6
+		end
+		return
+	end
+	r.confirmou = false
+	local maxTentativas = CONFIG.TentativasVoltar or 4
+	if r.tentativas >= maxTentativas then
+		log("não conseguiu voltar para a posição anterior (tentativas esgotadas).")
+		estado.retorno = nil
+		limparIlhaSalva()
+		return
+	end
+	r.tentativas += 1
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = r.cframe
+	log(string.format(
+		"voltando para a posição de antes da trial (%.0f,%.0f,%.0f) — tentativa %d/%d",
+		r.cframe.Position.X, r.cframe.Position.Y, r.cframe.Position.Z, r.tentativas, maxTentativas
+	))
+	r.ate = agora + 0.6
+end
+
+-- Segurança: se o personagem ficar preso nas salas da trial já fora da trial
+-- (ex.: script recarregado no meio da trial, sem posição salva), leva para o lobby.
+local function resgatarPresoNaTrial()
+	local hrp = personagemHRP()
+	if not hrp then
+		return
+	end
+	local pos = hrp.Position
+	if not posNaAreaTrial(pos) then
+		return
+	end
+	local pad = acharPad()
+	if pad then
+		local dPad = (Vector2.new(pos.X, pos.Z) - Vector2.new(pad.Position.X, pad.Position.Z)).Magnitude
+		if dPad < 70 then
+			return -- ainda está no lobby da trial, tudo certo
+		end
+	end
+	local agora = os.clock()
+	if agora - (estado.ultimoResgate or 0) < 2 then
+		return
+	end
+	estado.ultimoResgate = agora
+	local destino
+	if pad then
+		destino = Vector3.new(pad.Position.X, pad.Position.Y + 4.5, pad.Position.Z + 4)
+	else
+		destino = Vector3.new(31500, 1004.5, -44)
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(destino)
+	log(string.format(
+		"personagem estava preso na área da trial fora da trial (%.0f,%.0f,%.0f) — levando para o lobby da trial",
+		pos.X, pos.Y, pos.Z
+	))
 end
 
 --[[ PRIORIDADE DE TP: a trial sempre vem primeiro.
@@ -263,6 +464,10 @@ local function tentarEntrar()
 	if hrp then
 		local dist = (Vector2.new(hrp.Position.X, hrp.Position.Z) - Vector2.new(posPad.X, posPad.Z)).Magnitude
 		if dist > 10 then
+			-- Salva onde o jogador estava ANTES de ir para o lobby da trial
+			if CONFIG.VoltarParaIlha and not estado.ilhaSalva then
+				salvarMelhorPosicao("antes de ir ao lobby da trial")
+			end
 			if agora - estado.ultimoTpLobby >= 0.8 then
 				estado.ultimoTpLobby = agora
 				log(string.format("Longe do pad da trial (%.0f studs) — indo para o lobby (%.0f,%.0f,%.0f)", dist, posPad.X, posPad.Y, posPad.Z))
@@ -270,6 +475,10 @@ local function tentarEntrar()
 				hrp.CFrame = CFrame.new(posPad.X, posPad.Y + 4.5, posPad.Z + 4)
 			end
 			return
+		end
+		-- Já está perto do pad: garante que tem uma posição salva (de antes do lobby)
+		if CONFIG.VoltarParaIlha and not estado.ilhaSalva then
+			salvarMelhorPosicao("antes de entrar na trial")
 		end
 	end
 
@@ -354,17 +563,9 @@ end
 --[[ ===================== LOOP DE ESTADO (10x por segundo) ===================== ]]
 
 local function passo()
-	if not estado.ligado or not CONFIG.Ativo then
-		estado.alvoFlutuar = nil
-		estado.dentro = false
-		return
-	end
+	local agora = os.clock()
 
-	-- 1) Entrar na trial quando abrir
-	if CONFIG.AutoEntrar then
-		tentarEntrar()
-	end
-
+	-- 0) Detecta entrada/saída da trial (mesmo se o AutoTrial for desligado no meio)
 	local emTrial = LocalPlayer:GetAttribute("InTrial") == true
 	if emTrial ~= estado.emTrial then
 		if emTrial then
@@ -373,23 +574,110 @@ local function passo()
 			estado.pontoChao = nil
 			estado.alvoFlutuar = nil
 			estado.semInimigosDesde = nil
+			estado.portalPos = nil
+			estado.portalAte = 0
+			estado.botaoPos = nil
+			estado.botaoAte = 0
+			estado.botaoAlvo = nil
+			estado.soltarAte = 0
+			estado.retorno = nil
+			if CONFIG.VoltarParaIlha and not estado.ilhaSalva and estado.ultimaPosSegura then
+				salvarIlha(estado.ultimaPosSegura.cframe, "entrada na trial (última posição segura)")
+			end
 		else
 			log("Saiu da trial.")
 			estado.alvoFlutuar = nil
 			estado.pontoChao = nil
 			estado.salaAtual = nil
 			estado.semInimigosDesde = nil
+			estado.portalPos = nil
+			estado.portalAte = 0
+			estado.botaoPos = nil
+			estado.botaoAte = 0
+			estado.botaoAlvo = nil
+			estado.soltarAte = 0
+			estado.dentro = false
+			if CONFIG.VoltarParaIlha then
+				local destino = estado.ilhaSalva and estado.ilhaSalva.cframe or nil
+				local deOnde = "posição salva antes da trial"
+				if not destino then
+					-- sem posição salva (ex.: script recarregado no meio da trial): volta para o lobby
+					local pad = acharPad()
+					if pad then
+						destino = CFrame.new(pad.Position.X, pad.Position.Y + 4.5, pad.Position.Z + 4)
+						deOnde = "lobby da trial (fallback)"
+					end
+				end
+				if destino then
+					estado.retorno = {
+						cframe = destino,
+						ate = os.clock() + CONFIG.EsperaVoltar,
+						tentativas = 0,
+					}
+					log(string.format(
+						"Voltando para %s (%.0f,%.0f,%.0f) em %.1fs",
+						deOnde, destino.Position.X, destino.Position.Y, destino.Position.Z, CONFIG.EsperaVoltar
+					))
+				end
+			end
 		end
 		estado.emTrial = emTrial
+	end
+
+	if not estado.ligado or not CONFIG.Ativo then
+		estado.alvoFlutuar = nil
+		estado.pontoChao = nil
+		estado.dentro = false
+		if estado.retorno then
+			processarRetorno()
+		end
+		return
+	end
+
+	-- guarda de vez em quando a última posição em pé fora da área da trial
+	if agora - estado.ultimoChecaPos >= 0.4 then
+		estado.ultimoChecaPos = agora
+		local h0 = personagemHRP()
+		if h0 then
+			guardarPosicaoSegura(h0)
+		end
+	end
+
+	-- 1) Entrar na trial quando abrir
+	if CONFIG.AutoEntrar and not emTrial then
+		tentarEntrar()
 	end
 
 	if not emTrial then
 		estado.inimigos = 0
 		estado.boss = nil
+		estado.pontoChao = nil
+		estado.alvoFlutuar = nil
+		estado.portalPos = nil
+		estado.portalAte = 0
+		estado.botaoPos = nil
+		estado.botaoAte = 0
+		estado.botaoAlvo = nil
+		estado.dentro = false
+		if not estado.retorno and CONFIG.VoltarParaIlha and estado.ilhaSalva then
+			local h = personagemHRP()
+			if h and posNaAreaTrial(h.Position) then
+				-- saiu da trial e ficou na área dela (reload no meio, etc.): agenda a volta
+				estado.retorno = {
+					cframe = estado.ilhaSalva.cframe,
+					ate = os.clock() + 0.3,
+					tentativas = 0,
+				}
+			end
+		end
+		if estado.retorno then
+			processarRetorno()
+		elseif CONFIG.VoltarParaIlha then
+			resgatarPresoNaTrial()
+		end
 		return
 	end
 
-	local agora = os.clock()
 	local hrp = personagemHRP()
 
 	-- 2) Inimigos nas salas
@@ -453,6 +741,12 @@ end
 
 local function segurarPersonagem()
 	if not estado.ligado or not CONFIG.Ativo then
+		return
+	end
+	-- Só segura o personagem DENTRO da trial. Fora dela (inclusive ao voltar
+	-- para a ilha) nunca aplica CFrame nenhum — evita ficar preso/flutuando no void.
+	if LocalPlayer:GetAttribute("InTrial") ~= true then
+		estado.dentro = false
 		return
 	end
 	local agora = os.clock()

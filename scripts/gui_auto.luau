@@ -43,7 +43,7 @@ Luna.ThemeGradient = ColorSequence.new({
 
 local Window = Luna:CreateWindow({
 	Name = "OG FARM",
-	Subtitle = "",
+	Subtitle = "Version 1.0.1",
 	LogoID = "6031360365", -- auto_awesome (brilho roxo no topo, clicável para recolher a barra lateral)
 	LoadingEnabled = false,
 	ConfigSettings = { ConfigFolder = "PurpleFarm" },
@@ -620,6 +620,15 @@ local toggleTrialBotao = TabTrial:CreateToggle({
 	end,
 }, "trialBotao")
 
+local toggleTrialVoltar = TabTrial:CreateToggle({
+	Name = "Voltar para onde estava após a trial",
+	Description = "Ao terminar a trial, teleporta de volta para a posição em que você estava antes de ir para o lobby (não fica no void).",
+	CurrentValue = getTrialConfig("VoltarParaIlha", true),
+	Callback = function(v)
+		setTrialConfig("VoltarParaIlha", v)
+	end,
+}, "trialVoltar")
+
 TabTrial:CreateSlider({
 	Name = "Profundidade abaixo do chão (studs)",
 	Range = { 2, 14 },
@@ -639,6 +648,7 @@ table.insert(monitorados, { elem = toggleTrial, get = getTrialLigado })
 table.insert(monitorados, { elem = toggleTrialEntrar, get = function() return getTrialConfig("AutoEntrar", true) == true end })
 table.insert(monitorados, { elem = toggleTrialTp, get = function() return getTrialConfig("TPEmbacoDoChao", true) == true end })
 table.insert(monitorados, { elem = toggleTrialBotao, get = function() return getTrialConfig("AutoBotao", true) == true end })
+table.insert(monitorados, { elem = toggleTrialVoltar, get = function() return getTrialConfig("VoltarParaIlha", true) == true end })
 
 --[[ ===================== ABA CONFIGS (abaixo de Trial) ===================== ]]
 
@@ -1242,6 +1252,7 @@ local API = {
 		trialEntrar = toggleTrialEntrar,
 		trialTp = toggleTrialTp,
 		trialBotao = toggleTrialBotao,
+		trialVoltar = toggleTrialVoltar,
 		autoQuest = toggleQuest,
 		questChao = toggleQuestChao,
 		antiAfk = toggleAntiAfk,
@@ -1319,6 +1330,9 @@ task.spawn(function()
 				)
 			else
 				texto = "Fora da trial. " .. (at.estado.ligado and "Auto Trial armado: entro quando a trial abrir." or "Auto Trial desligado.")
+				if at.estado.retorno then
+					texto = texto .. " | voltando para a posição de antes da trial..."
+				end
 			end
 			if texto ~= ultimoStatusTrial then
 				ultimoStatusTrial = texto
