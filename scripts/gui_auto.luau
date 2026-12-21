@@ -735,16 +735,46 @@ local toggleTrialBotao = TabTrial:CreateToggle({
 }, "trialBotao")
 
 local toggleTrialPocoes = TabTrial:CreateToggle({
-	Name = tr("Usar poções na wave 10", "Use potions on wave 10"),
+	Name = tr("Ativar poções automáticas na wave escolhida", "Activate automatic potions on the chosen wave"),
 	Description = tr(
-		"Ao chegar na wave 10 da trial, ativa 1 poção de dano e 1 poção de Yen — sempre as de menor duração disponíveis no seu inventário.",
-		"When reaching wave 10 of the trial, activates 1 damage potion and 1 Yen potion — always the shortest-duration ones available in your inventory."
+		"Ao chegar na wave escolhida abaixo, ativa a quantidade escolhida de poções de dano e de Yen — sempre começando pelas de menor duração disponíveis no seu inventário.",
+		"When reaching the chosen wave below, activates the chosen amount of damage and Yen potions — always starting with the shortest-duration ones available in your inventory."
 	),
 	CurrentValue = getTrialConfig("PocoesWave10", true),
 	Callback = function(v)
 		setTrialConfig("PocoesWave10", v)
 	end,
 }, "trialPocoes")
+
+local sliderTrialWavePocoes = TabTrial:CreateSlider({
+	Name = tr("Wave para ativar as poções", "Wave to activate potions"),
+	Range = { 1, 100 },
+	Increment = 1,
+	CurrentValue = getTrialConfig("WavePocoes", 10),
+	Callback = function(v)
+		setTrialConfig("WavePocoes", math.clamp(math.floor(tonumber(v) or 10), 1, 100))
+	end,
+}, "trialWavePocoes")
+
+local sliderTrialQtdDano = TabTrial:CreateSlider({
+	Name = tr("Quantidade de poções de dano", "Damage potion quantity"),
+	Range = { 1, 100 },
+	Increment = 1,
+	CurrentValue = getTrialConfig("QuantidadePocoesDano", 1),
+	Callback = function(v)
+		setTrialConfig("QuantidadePocoesDano", math.clamp(math.floor(tonumber(v) or 1), 1, 100))
+	end,
+}, "trialQtdDano")
+
+local sliderTrialQtdYen = TabTrial:CreateSlider({
+	Name = tr("Quantidade de poções de Yen", "Yen potion quantity"),
+	Range = { 1, 100 },
+	Increment = 1,
+	CurrentValue = getTrialConfig("QuantidadePocoesYen", 1),
+	Callback = function(v)
+		setTrialConfig("QuantidadePocoesYen", math.clamp(math.floor(tonumber(v) or 1), 1, 100))
+	end,
+}, "trialQtdYen")
 
 local toggleTrialVoltar = TabTrial:CreateToggle({
 	Name = tr("Voltar para onde estava após a trial", "Return to where you were after the trial"),
@@ -1662,6 +1692,9 @@ local API = {
 	sliders = {
 		speed = sliderSpeed,
 		jump = sliderJump,
+		trialWavePocoes = sliderTrialWavePocoes,
+		trialQtdDano = sliderTrialQtdDano,
+		trialQtdYen = sliderTrialQtdYen,
 	},
 	destroy = function()
 		if conexaoMinimizar then

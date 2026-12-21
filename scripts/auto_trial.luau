@@ -38,7 +38,10 @@ local CONFIG = {
 	TentativasVoltar = 4, -- quantas vezes tenta o TP de volta se o servidor puxar o personagem de novo
 	ManterEquipados = true, -- se o jogo desequipar os personagens (pets) ao entrar na trial, re-equipa sozinho
 	IntervaloEquip = 0.45, -- s entre checagens dos personagens equipados
-	PocoesWave10 = true, -- ao chegar na wave 10 (sala 10), usa 1 poção de dano e 1 de Yen (menor duração do inventário)
+	PocoesWave10 = true, -- ao chegar na wave escolhida, usa poções de dano e de Yen (menor duração do inventário)
+	WavePocoes = 10, -- wave (sala) em que as poções serão ativadas (1 a 100)
+	QuantidadePocoesDano = 1, -- quantas poções de dano ativar na wave escolhida (1 a 100)
+	QuantidadePocoesYen = 1, -- quantas poções de Yen ativar na wave escolhida (1 a 100)
 	Debug = true, -- logs no console
 }
 
@@ -227,29 +230,68 @@ local function escolherPocao(categoria)
 	return listaCat and listaCat[1] or nil
 end
 
-local function usarPocaoCategoria(categoria)
-	local escolha = escolherPocao(categoria)
-	if not escolha then
-		return false, nil, "sem poção de " .. tostring(categoria) .. " no inventário"
+-- Usa até `quantidade` poções da categoria, começando sempre pelas de menor
+-- duração disponíveis no inventário (e, em empate, pela de maior efeito). Se a
+-- quantidade pedida for maior que o estoque da primeira, completa com a próxima
+-- poção da mesma categoria (ex.: 3 trial_dmg + 2 pot_dmg para pedir 5 de dano).
+local function usarPocoesCategoria(categoria, quantidade)
+	local pedido = math.floor(tonumber(quantidade) or 1)
+	if pedido < 1 then
+		pedido = 1
+	end
+	if pedido > 100 then
+		pedido = 100
+	end
+	local disponiveis = listarPocoesDisponiveis()
+	local lista = disponiveis[categoria] or {}
+	if #lista == 0 then
+		return {}, "sem poção de " .. tostring(categoria) .. " no inventário", pedido
 	end
 	if not ItemAction then
-		return false, escolha, "ItemAction não encontrado"
+		return {}, "ItemAction não encontrado", pedido
 	end
-	local ok, res = pcall(function()
-		return ItemAction:InvokeServer("use", escolha.id, 1)
-	end)
-	if ok and type(res) == "table" and res.ok then
-		return true, escolha, nil
+	local restante = pedido
+	local usados = {}
+	local erro = nil
+	for _, escolha in ipairs(lista) do
+		if restante <= 0 then
+			break
+		end
+		local qtdAtual = tonumber(LocalPlayer:GetAttribute("It_" .. tostring(escolha.id))) or escolha.qtd or 0
+		if qtdAtual > 0 then
+			local pedir = math.min(restante, qtdAtual)
+			local ok, res = pcall(function()
+				return ItemAction:InvokeServer("use", escolha.id, pedir)
+			end)
+			if ok and type(res) == "table" and res.ok then
+				local usado = tonumber(res.used) or pedir
+				if usado < 0 then
+					usado = 0
+				elseif usado > pedir then
+					usado = pedir
+				end
+				if usado > 0 then
+					table.insert(usados, { escolha = escolha, usado = usado, pedido = pedir })
+					restante -= usado
+				end
+				if usado < pedir then
+					break
+				end
+			else
+				local motivo
+				if not ok then
+					motivo = tostring(res)
+				elseif type(res) == "table" then
+					motivo = tostring(res.reason or res.ok)
+				else
+					motivo = tostring(res)
+				end
+				erro = string.format("%s (%s): %s", escolha.nome, tostring(escolha.id), tostring(motivo))
+				break
+			end
+		end
 	end
-	local motivo
-	if not ok then
-		motivo = tostring(res)
-	elseif type(res) == "table" then
-		motivo = tostring(res.reason or res.ok)
-	else
-		motivo = tostring(res)
-	end
-	return false, escolha, motivo
+	return usados, erro, restante
 end
 
 local function processarPocoesWave10(emTrial)
@@ -257,36 +299,49 @@ local function processarPocoesWave10(emTrial)
 		estado.pocoesWave10Usadas = false
 		return
 	end
-	if (tonumber(estado.sala) or 0) <= 1 then
-		estado.pocoesWave10Usadas = false
-	end
 	if not CONFIG.PocoesWave10 or estado.pocoesWave10Usadas then
 		return
 	end
-	if (tonumber(estado.sala) or 0) ~= 10 then
+	local wave = math.clamp(math.floor(tonumber(CONFIG.WavePocoes) or 10), 1, 100)
+	if (tonumber(estado.sala) or 0) ~= wave then
 		return
 	end
 	estado.pocoesWave10Usadas = true
-	log("Wave 10 (sala 10) alcançada — ativando 1 poção de dano e 1 poção de Yen (menor duração do inventário)")
+	local qtdDano = math.clamp(math.floor(tonumber(CONFIG.QuantidadePocoesDano) or 1), 1, 100)
+	local qtdYen = math.clamp(math.floor(tonumber(CONFIG.QuantidadePocoesYen) or 1), 1, 100)
+	log(string.format("Wave %d (sala %d) alcançada — ativando até %d poção(ões) de dano e até %d poção(ões) de Yen (menor duração do inventário)", wave, wave, qtdDano, qtdYen))
 	local partes = {}
-	for _, categoria in ipairs({ "dano", "yen" }) do
-		local ok, escolha, motivo = usarPocaoCategoria(categoria)
-		if ok and escolha then
-			table.insert(partes, string.format("%s (%s, %ds)", escolha.nome, tostring(escolha.id), escolha.dur))
-			log(string.format(
-				"Wave 10: usei %s (%s) — duração %ds, efeito +%d%%, restam %s",
-				escolha.nome,
-				tostring(escolha.id),
-				escolha.dur,
-				math.floor(escolha.efeito * 100 + 0.5),
-				tostring(LocalPlayer:GetAttribute("It_" .. tostring(escolha.id)) or 0)
-			))
-		elseif escolha then
-			table.insert(partes, string.format("%s falhou (%s)", escolha.nome, tostring(motivo)))
-			log(string.format("Wave 10: falha ao usar %s (%s): %s", escolha.nome, tostring(escolha.id), tostring(motivo)))
+	for _, info in ipairs({ { "dano", qtdDano }, { "yen", qtdYen } }) do
+		local categoria, quantidade = info[1], info[2]
+		local usados, erro, faltaram = usarPocoesCategoria(categoria, quantidade)
+		if #usados > 0 then
+			local totalUsado = 0
+			for _, u in ipairs(usados) do
+				totalUsado += u.usado
+				table.insert(partes, string.format("%dx %s (%s, %ds)", u.usado, u.escolha.nome, tostring(u.escolha.id), u.escolha.dur))
+				log(string.format(
+					"Wave %d: usei %dx %s (%s) — duração %ds, efeito +%d%%, restam %s",
+					wave,
+					u.usado,
+					u.escolha.nome,
+					tostring(u.escolha.id),
+					u.escolha.dur,
+					math.floor(u.escolha.efeito * 100 + 0.5),
+					tostring(LocalPlayer:GetAttribute("It_" .. tostring(u.escolha.id)) or 0)
+				))
+			end
+			if faltaram and faltaram > 0 then
+				log(string.format("Wave %d: pedi %d poção(ões) de %s, mas só havia %d no inventário", wave, quantidade, categoria, totalUsado))
+				table.insert(partes, string.format("faltaram %d de %s", faltaram, categoria))
+			end
 		else
-			table.insert(partes, "sem poção de " .. categoria)
-			log("Wave 10: nenhuma poção de " .. categoria .. " no inventário")
+			local motivo = erro or "sem poção de " .. categoria .. " no inventário"
+			table.insert(partes, motivo)
+			log(string.format("Wave %d: %s", wave, tostring(motivo)))
+		end
+		if erro and #usados > 0 then
+			table.insert(partes, erro)
+			log(string.format("Wave %d: parou antes do fim: %s", wave, tostring(erro)))
 		end
 	end
 	estado.pocoesWave10Texto = table.concat(partes, " | ")
@@ -1275,6 +1330,7 @@ local API = {
 	limparEquipadosSalvos = limparEquipadosSalvos,
 	escolherPocao = escolherPocao,
 	listarPocoes = listarPocoesDisponiveis,
+	usarPocoesCategoria = usarPocoesCategoria,
 	destroy = function()
 		estado.rodando = false
 		estado.alvoFlutuar = nil
@@ -1298,4 +1354,4 @@ local API = {
 
 genv.AutoTrial = API
 
-log("carregado. AutoEntrar=" .. tostring(CONFIG.AutoEntrar) .. " TP=" .. tostring(CONFIG.TPEmbacoDoChao) .. " Portal=" .. tostring(CONFIG.AvancarPortal) .. " AutoBotao=" .. tostring(CONFIG.AutoBotao) .. " PocoesWave10=" .. tostring(CONFIG.PocoesWave10))
+log("carregado. AutoEntrar=" .. tostring(CONFIG.AutoEntrar) .. " TP=" .. tostring(CONFIG.TPEmbacoDoChao) .. " Portal=" .. tostring(CONFIG.AvancarPortal) .. " AutoBotao=" .. tostring(CONFIG.AutoBotao) .. " Pocoes=" .. tostring(CONFIG.PocoesWave10) .. " wave=" .. tostring(CONFIG.WavePocoes) .. " qtdDano=" .. tostring(CONFIG.QuantidadePocoesDano) .. " qtdYen=" .. tostring(CONFIG.QuantidadePocoesYen))
