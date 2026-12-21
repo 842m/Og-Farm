@@ -1237,9 +1237,12 @@ table.insert(monitorados, { elem = toggleJump, get = function() return cfg.jumpO
 --[[ ---------- Códigos (aba Configs): resgata todos os códigos de uma vez ---------- ]]
 
 local CODIGOS_PARA_RESGATAR = {
+	"QoLUpdate!",
+	"100kVisits!",
+	"2kLikes!",
 	"Release",
-	"SorryForShutdown",
 	"4kCCU!",
+	"SorryForShutdown",
 	"2KCCU!",
 }
 
@@ -1317,7 +1320,7 @@ TabConfigs:CreateSection(tr("Códigos", "Codes"))
 
 local botaoCodigos = TabConfigs:CreateButton({
 	Name = tr("Coletar todos os códigos", "Collect all codes"),
-	Description = tr("Resgata: Release, SorryForShutdown, 4kCCU!, 2KCCU!", "Redeems: Release, SorryForShutdown, 4kCCU!, 2KCCU!"),
+	Description = string.format(tr("Resgata: %s", "Redeems: %s"), table.concat(CODIGOS_PARA_RESGATAR, ", ")),
 	Callback = function()
 		task.spawn(coletarCodigos)
 	end,
@@ -1325,7 +1328,13 @@ local botaoCodigos = TabConfigs:CreateButton({
 
 parCodigos = TabConfigs:CreateParagraph({
 	Title = tr("Códigos", "Codes"),
-	Text = tr("Clique em \"Coletar todos os códigos\" para resgatar os 4 códigos da lista.", "Click \"Collect all codes\" to redeem the 4 codes in the list."),
+	Text = string.format(
+		tr(
+			"Clique em \"Coletar todos os códigos\" para resgatar os %d códigos da lista.",
+			"Click \"Collect all codes\" to redeem the %d codes in the list."
+		),
+		#CODIGOS_PARA_RESGATAR
+	),
 })
 
 --[[ ---------- Webhook (aba Configs): avisos no Discord ---------- ]]
