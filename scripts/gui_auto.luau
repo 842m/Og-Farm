@@ -411,7 +411,7 @@ end
 
 local toggleQuest = Tab:CreateToggle({
 	Name = tr("Auto Quest (mundo atual)", "Auto Quest (current world)"),
-	Description = tr("Faz a quest só do mundo em que você está agora (DragonBall ou Naruto).", "Does the quest only for the world you are in right now (Dragon Ball or Naruto)."),
+	Description = tr("Faz só a quest do mundo atual (DragonBall ou Naruto).", "Does only the current world's quest (Dragon Ball or Naruto)."),
 	CurrentValue = getQuestLigado(),
 	Callback = function(v)
 		local aq = apiQuest()
@@ -427,7 +427,7 @@ local toggleQuest = Tab:CreateToggle({
 
 local toggleQuestChao = Tab:CreateToggle({
 	Name = tr("Ficar embaixo do chão (quest)", "Stay under the floor (quest)"),
-	Description = tr("Flutua abaixo do chão, embaixo do inimigo da quest, enquanto os pets matam.", "Floats below the floor, under the quest enemy, while the pets kill it."),
+	Description = tr("Fica embaixo do chão enquanto os pets matam a quest.", "Stays under the floor while pets kill quest enemies."),
 	CurrentValue = getQuestConfig("FicarEmbacoDoChao", true),
 	Callback = function(v)
 		setQuestConfig("FicarEmbacoDoChao", v)
@@ -463,11 +463,8 @@ local function getDpsLigado()
 end
 
 local toggleDpsBurst = Tab:CreateToggle({
-	Name = tr("Burst de DPS (spam de clique + ultimate)", "DPS burst (click spam + ultimate)"),
-	Description = tr(
-		"Quando os pets chegam na carga 4/5 (perto do ultimate), dispara 2000 ClickAttack para o servidor contar o burst dos ultimates como DPS cheio e subir o DPS exibido/Stat_MaxDPS. Pode causar rate-limit temporário dos cliques normais.",
-		"When pets reach charge 4/5 (near their ultimate), sends 2000 ClickAttack so the server counts the ultimate burst as full DPS and raises displayed DPS/Stat_MaxDPS. May briefly rate-limit normal clicks."
-	),
+	Name = tr("Burst de DPS máximo", "Max DPS burst"),
+	Description = tr("Rajada de cliques antes do ultimate para inflar o DPS.", "Click burst before the ultimate to inflate DPS."),
 	CurrentValue = getDpsLigado(),
 	Callback = function(v)
 		local ad = apiDps()
@@ -536,7 +533,7 @@ TabEggs:CreateDropdown({
 
 local toggleEgg = TabEggs:CreateToggle({
 	Name = tr("Girar estrela (auto abrir)", "Spin star (auto open)"),
-	Description = tr("Abre estrelas do mundo selecionado até faltar moeda ou o inventário encher.", "Opens stars from the selected world until you run out of currency or the inventory fills."),
+	Description = tr("Abre estrelas até faltar moeda ou encher o inventário.", "Opens stars until out of currency or inventory fills."),
 	CurrentValue = getEggLigado(),
 	Callback = function(v)
 		local ae = apiEgg()
@@ -610,7 +607,7 @@ TabEggs:CreateSection(tr("Auto Fusão", "Auto Fuse"))
 
 ddPetAlvo = TabEggs:CreateDropdown({
 	Name = tr("Pet que ganha XP (alvo do auto fuse)", "Pet that gains XP (auto fuse target)"),
-	Description = tr("Escolha o pet que vai comer os personagens tirados ao girar a estrela.", "Choose the pet that will eat the characters pulled when spinning the star."),
+	Description = tr("Pet que recebe XP dos personagens tirados no giro.", "Pet that receives XP from characters pulled in spins."),
 	Options = opcoesDropdownPet,
 	CurrentOption = { selecaoPetInicial },
 	MultipleOptions = false,
@@ -647,7 +644,7 @@ end
 
 local toggleFusao = TabEggs:CreateToggle({
 	Name = tr("Auto fusão (pets novos viram comida)", "Auto fuse (new pets become food)"),
-	Description = tr("Cada personagem tirado no giro é fundido no pet escolhido acima (vira XP para ele).", "Every character pulled from a spin is fused into the pet chosen above (becomes XP for it)."),
+	Description = tr("Cada personagem do giro vira XP para o pet escolhido.", "Every spun character becomes XP for the chosen pet."),
 	CurrentValue = getAutoFusaoLigado(),
 	Callback = function(v)
 		local ae = apiEgg()
@@ -751,7 +748,7 @@ local toggleTrialEntrar = TabTrial:CreateToggle({
 
 local toggleTrialTp = TabTrial:CreateToggle({
 	Name = tr("TP embaixo do chão (flutuando)", "TP under the floor (floating)"),
-	Description = tr("Vai para debaixo do boss, abaixo do chão da sala, e flutua lá.", "Goes under the boss, below the room floor, and floats there."),
+	Description = tr("Vai para debaixo do boss e flutua abaixo do chão.", "Goes under the boss and floats below the floor."),
 	CurrentValue = getTrialConfig("TPEmbacoDoChao", true),
 	Callback = function(v)
 		setTrialConfig("TPEmbacoDoChao", v)
@@ -760,7 +757,7 @@ local toggleTrialTp = TabTrial:CreateToggle({
 
 local toggleTrialBotao = TabTrial:CreateToggle({
 	Name = tr("Auto pressionar botão", "Auto press button"),
-	Description = tr("Aciona sozinho o botão que aparece no trial (a cada 5 waves).", "Automatically triggers the button that appears in the trial (every 5 waves)."),
+	Description = tr("Aciona o botão do trial sozinho a cada 5 waves.", "Automatically presses the trial button every 5 waves."),
 	CurrentValue = getTrialConfig("AutoBotao", true),
 	Callback = function(v)
 		setTrialConfig("AutoBotao", v)
@@ -768,11 +765,8 @@ local toggleTrialBotao = TabTrial:CreateToggle({
 }, "trialBotao")
 
 local toggleTrialPocoes = TabTrial:CreateToggle({
-	Name = tr("Ativar poções automáticas na wave escolhida", "Activate automatic potions on the chosen wave"),
-	Description = tr(
-		"Ao chegar na wave escolhida abaixo, ativa a quantidade escolhida de poções de dano e de Yen — sempre começando pelas de menor duração disponíveis no seu inventário.",
-		"When reaching the chosen wave below, activates the chosen amount of damage and Yen potions — always starting with the shortest-duration ones available in your inventory."
-	),
+	Name = tr("Ativar poções na wave escolhida", "Activate potions on the chosen wave"),
+	Description = tr("Ativa as poções escolhidas ao chegar na wave escolhida.", "Activates the chosen potions on the chosen wave."),
 	CurrentValue = getTrialConfig("PocoesWave10", true),
 	Callback = function(v)
 		setTrialConfig("PocoesWave10", v)
@@ -811,7 +805,7 @@ local sliderTrialQtdYen = TabTrial:CreateSlider({
 
 local toggleTrialVoltar = TabTrial:CreateToggle({
 	Name = tr("Voltar para onde estava após a trial", "Return to where you were after the trial"),
-	Description = tr("Ao terminar a trial, teleporta de volta para a posição em que você estava antes de ir para o lobby (não fica no void).", "When the trial ends, teleports back to the position you were in before going to the lobby (does not stay in the void)."),
+	Description = tr("Ao terminar, volta para a posição exata de antes da trial.", "When it ends, returns to the exact pre-trial position."),
 	CurrentValue = getTrialConfig("VoltarParaIlha", true),
 	Callback = function(v)
 		setTrialConfig("VoltarParaIlha", v)
@@ -820,7 +814,7 @@ local toggleTrialVoltar = TabTrial:CreateToggle({
 
 local toggleTrialEquip = TabTrial:CreateToggle({
 	Name = tr("Manter personagens equipados na trial", "Keep characters equipped in the trial"),
-	Description = tr("Salva o time equipado antes de entrar e re-equipa sozinho se o jogo desequipar os personagens na trial.", "Saves your equipped team before entering and re-equips automatically if the game unequips your characters in the trial."),
+	Description = tr("Re-equipa seus personagens se o jogo desequipar na trial.", "Re-equips your characters if the game unequips them."),
 	CurrentValue = getTrialConfig("ManterEquipados", true),
 	Callback = function(v)
 		setTrialConfig("ManterEquipados", v)
@@ -1229,7 +1223,7 @@ TabConfigs:CreateSection(tr("Utilidades", "Utilities"))
 
 local toggleAntiAfk = TabConfigs:CreateToggle({
 	Name = "Anti AFK",
-	Description = tr("Aperta uma tecla neutra (F13/F14) a cada ~40s para não tomar AFK/reconexão.", "Presses a neutral key (F13/F14) about every 40s to avoid AFK/reconnect."),
+	Description = tr("Aperta F13/F14 a cada ~40s para evitar AFK/reconexão.", "Presses F13/F14 every ~40s to avoid AFK/reconnect."),
 	CurrentValue = cfg.antiAfk == true,
 	Callback = function(v)
 		cfg.antiAfk = v
@@ -1241,7 +1235,7 @@ local toggleAntiAfk = TabConfigs:CreateToggle({
 
 local toggleFog = TabConfigs:CreateToggle({
 	Name = tr("Remover névoa (fog)", "Remove fog"),
-	Description = tr("Zera o fog e a atmosfera do mapa. Desligar restaura o original.", "Removes the map fog and atmosphere. Turning it off restores the original."),
+	Description = tr("Remove o fog e a atmosfera do mapa (restaura ao desligar).", "Removes map fog and atmosphere (restores when off)."),
 	CurrentValue = cfg.semFog == true,
 	Callback = function(v)
 		cfg.semFog = v
@@ -1605,7 +1599,7 @@ local toggleWebhook = TabConfigs:CreateToggle({
 
 local toggleWebhookPets = TabConfigs:CreateToggle({
 	Name = tr("Avisar pets míticos / secret", "Notify mythic / secret pets"),
-	Description = tr("Manda mensagem quando você tira um pet Mítico+ (rank 5+) ou secret.", "Sends a message when you pull a Mythic+ pet (rank 5+) or a secret pet."),
+	Description = tr("Avisa quando você tira um pet Mítico+ ou secret.", "Notifies when you pull a Mythic+ pet or a secret."),
 	CurrentValue = cfgWebhook.pets == true,
 	Callback = function(v)
 		cfgWebhook.pets = v == true
@@ -1614,7 +1608,7 @@ local toggleWebhookPets = TabConfigs:CreateToggle({
 
 local toggleWebhookTrial = TabConfigs:CreateToggle({
 	Name = tr("Avisar resultado da trial", "Notify trial result"),
-	Description = tr("Manda o resultado da trial: vitória/derrota, sala (wave) alcançada, tempo, dano e Yen farmado.", "Sends the trial result: win/loss, room (wave) reached, time, damage and Yen farmed."),
+	Description = tr("Envia vitória/derrota, wave, tempo, dano e Yen da trial.", "Sends trial win/loss, wave, time, damage and Yen."),
 	CurrentValue = cfgWebhook.trial == true,
 	Callback = function(v)
 		cfgWebhook.trial = v == true
