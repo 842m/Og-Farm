@@ -157,7 +157,7 @@ Luna.ThemeGradient = ColorSequence.new({
 
 local Window = Luna:CreateWindow({
 	Name = "OG FARM",
-	Subtitle = "Version 1.0.1",
+	Subtitle = "Version 1.0.2",
 	LogoID = "6031360365", -- auto_awesome (brilho roxo no topo, clicável para recolher a barra lateral)
 	LoadingEnabled = false,
 	ConfigSettings = { ConfigFolder = "PurpleFarm" },
