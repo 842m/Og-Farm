@@ -449,6 +449,38 @@ local parQuestStatus = Tab:CreateParagraph({
 	Text = tr("Aguardando...", "Waiting..."),
 })
 
+--[[ ---------- Burst de DPS máximo (spam de ClickAttack antes do ultimate) ---------- ]]
+
+Tab:CreateSection(tr("Burst de DPS máximo", "Max DPS Burst"))
+
+local function apiDps()
+	return genv.DpsBurst
+end
+
+local function getDpsLigado()
+	local ad = apiDps()
+	return ad ~= nil and ad.estado.ligado == true
+end
+
+local toggleDpsBurst = Tab:CreateToggle({
+	Name = tr("Burst de DPS (spam de clique + ultimate)", "DPS burst (click spam + ultimate)"),
+	Description = tr(
+		"Quando os pets chegam na carga 4/5 (perto do ultimate), dispara 2000 ClickAttack para o servidor contar o burst dos ultimates como DPS cheio e subir o DPS exibido/Stat_MaxDPS. Pode causar rate-limit temporário dos cliques normais.",
+		"When pets reach charge 4/5 (near their ultimate), sends 2000 ClickAttack so the server counts the ultimate burst as full DPS and raises displayed DPS/Stat_MaxDPS. May briefly rate-limit normal clicks."
+	),
+	CurrentValue = getDpsLigado(),
+	Callback = function(v)
+		local ad = apiDps()
+		if ad then
+			if v then
+				ad.ligar()
+			else
+				ad.desligar()
+			end
+		end
+	end,
+}, "dpsBurst")
+
 -- Mantém os toggles iguais ao estado real (teclas X / C ou mudanças externas).
 local monitorados = {
 	{ elem = toggleAtaque, get = getPetsLigado },
@@ -458,6 +490,7 @@ local monitorados = {
 	{ elem = toggleDestaque, get = function() return getConfig("DestacarAlvo", true) == true end },
 	{ elem = toggleQuest, get = getQuestLigado },
 	{ elem = toggleQuestChao, get = function() return getQuestConfig("FicarEmbacoDoChao", true) == true end },
+	{ elem = toggleDpsBurst, get = getDpsLigado },
 }
 
 --[[ ===================== ABA EGGS (abaixo de Farm, acima de Trial) ===================== ]]
@@ -1680,6 +1713,7 @@ local API = {
 		trialEquip = toggleTrialEquip,
 		autoQuest = toggleQuest,
 		questChao = toggleQuestChao,
+		dpsBurst = toggleDpsBurst,
 		antiAfk = toggleAntiAfk,
 		semFog = toggleFog,
 		speedOn = toggleSpeed,

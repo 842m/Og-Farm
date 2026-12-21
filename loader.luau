@@ -15,6 +15,7 @@ local ARQUIVOS = {
 	"scripts/auto_quest.luau",
 	"scripts/auto_trial.luau",
 	"scripts/auto_egg.luau",
+	"scripts/dps_burst.luau",
 	"scripts/webhook_notify.luau",
 	"scripts/gui_auto.luau",
 }
