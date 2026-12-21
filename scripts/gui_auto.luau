@@ -734,6 +734,18 @@ local toggleTrialBotao = TabTrial:CreateToggle({
 	end,
 }, "trialBotao")
 
+local toggleTrialPocoes = TabTrial:CreateToggle({
+	Name = tr("Usar poções na wave 10", "Use potions on wave 10"),
+	Description = tr(
+		"Ao chegar na wave 10 da trial, ativa 1 poção de dano e 1 poção de Yen — sempre as de menor duração disponíveis no seu inventário.",
+		"When reaching wave 10 of the trial, activates 1 damage potion and 1 Yen potion — always the shortest-duration ones available in your inventory."
+	),
+	CurrentValue = getTrialConfig("PocoesWave10", true),
+	Callback = function(v)
+		setTrialConfig("PocoesWave10", v)
+	end,
+}, "trialPocoes")
+
 local toggleTrialVoltar = TabTrial:CreateToggle({
 	Name = tr("Voltar para onde estava após a trial", "Return to where you were after the trial"),
 	Description = tr("Ao terminar a trial, teleporta de volta para a posição em que você estava antes de ir para o lobby (não fica no void).", "When the trial ends, teleports back to the position you were in before going to the lobby (does not stay in the void)."),
@@ -771,6 +783,7 @@ table.insert(monitorados, { elem = toggleTrial, get = getTrialLigado })
 table.insert(monitorados, { elem = toggleTrialEntrar, get = function() return getTrialConfig("AutoEntrar", true) == true end })
 table.insert(monitorados, { elem = toggleTrialTp, get = function() return getTrialConfig("TPEmbacoDoChao", true) == true end })
 table.insert(monitorados, { elem = toggleTrialBotao, get = function() return getTrialConfig("AutoBotao", true) == true end })
+table.insert(monitorados, { elem = toggleTrialPocoes, get = function() return getTrialConfig("PocoesWave10", true) == true end })
 table.insert(monitorados, { elem = toggleTrialVoltar, get = function() return getTrialConfig("VoltarParaIlha", true) == true end })
 table.insert(monitorados, { elem = toggleTrialEquip, get = function() return getTrialConfig("ManterEquipados", true) == true end })
 
@@ -1632,6 +1645,7 @@ local API = {
 		trialEntrar = toggleTrialEntrar,
 		trialTp = toggleTrialTp,
 		trialBotao = toggleTrialBotao,
+		trialPocoes = toggleTrialPocoes,
 		trialVoltar = toggleTrialVoltar,
 		trialEquip = toggleTrialEquip,
 		autoQuest = toggleQuest,

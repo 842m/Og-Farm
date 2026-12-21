@@ -38,6 +38,7 @@ local CONFIG = {
 	TentativasVoltar = 4, -- quantas vezes tenta o TP de volta se o servidor puxar o personagem de novo
 	ManterEquipados = true, -- se o jogo desequipar os personagens (pets) ao entrar na trial, re-equipa sozinho
 	IntervaloEquip = 0.45, -- s entre checagens dos personagens equipados
+	PocoesWave10 = true, -- ao chegar na wave 10 (sala 10), usa 1 poção de dano e 1 de Yen (menor duração do inventário)
 	Debug = true, -- logs no console
 }
 
@@ -58,6 +59,7 @@ local TrialEnter = ReplicatedStorage:FindFirstChild("TrialEnter") or ReplicatedS
 local TrialState = ReplicatedStorage:FindFirstChild("TrialState")
 local PetAction = ReplicatedStorage:FindFirstChild("PetAction") or ReplicatedStorage:WaitForChild("PetAction", 10)
 local TeleportRF = ReplicatedStorage:FindFirstChild("TeleportRF") or ReplicatedStorage:WaitForChild("TeleportRF", 10)
+local ItemAction = ReplicatedStorage:FindFirstChild("ItemAction") or ReplicatedStorage:WaitForChild("ItemAction", 10)
 
 local estado = {
 	ligado = true,
@@ -94,6 +96,9 @@ local estado = {
 	equipZeradoDesde = nil,
 	ultimaChecagemEquip = 0,
 	equipGuardAte = 0, -- até quando continuar conferindo depois de sair da trial
+	-- Poções automáticas na wave 10 (sala 10)
+	pocoesWave10Usadas = false,
+	pocoesWave10Texto = nil,
 }
 
 -- Recupera a posição salva antes da trial (persistida entre reloads do script)
@@ -127,6 +132,166 @@ local function log(mensagem)
 	end
 end
 
+--[[ ===================== POÇÕES NA WAVE 10 (SALA 10) =====================
+    Escolhe, entre as poções do inventário, a de MENOR DURAÇÃO de cada efeito:
+      * dano: pot_dmg (10 min), pot_superdmg (15 min), trial_dmg (5 min), tc5_superdmg (5 min)
+      * Yen:  pot_yen (10 min), trial_yen (5 min)
+    Em empate de duração prefere a de maior efeito (ex.: tc5_superdmg +55% antes de
+    trial_dmg +25%). Usa 1 unidade de cada via ItemAction("use", id, 1) uma vez por
+    trial, ao chegar na sala/wave 10. ]]
+
+local ItemDataPocoes = nil
+
+local function obterItemDataPocoes()
+	if ItemDataPocoes ~= nil then
+		return ItemDataPocoes
+	end
+	local shared = ReplicatedStorage:FindFirstChild("SharedList")
+	local lista = shared and shared:FindFirstChild("List")
+	local idm = lista and lista:FindFirstChild("ItemData")
+	if idm then
+		local ok, res = pcall(require, idm)
+		if ok and type(res) == "table" then
+			ItemDataPocoes = res
+		end
+	end
+	return ItemDataPocoes
+end
+
+local function baseDaPocao(item, byId)
+	local vistos = {}
+	local atual = item
+	while type(atual) == "table" do
+		if type(atual.boost) == "table" then
+			return atual
+		end
+		local chave = tostring(atual.id)
+		if not atual.of or vistos[chave] then
+			return nil
+		end
+		vistos[chave] = true
+		atual = byId[atual.of]
+	end
+	return nil
+end
+
+local function listarPocoesDisponiveis()
+	local mod = obterItemDataPocoes()
+	local resultado = { dano = {}, yen = {} }
+	if not mod or type(mod.Items) ~= "table" or type(mod.byId) ~= "table" then
+		return resultado
+	end
+	for _, item in pairs(mod.Items) do
+		if type(item) == "table" and item.kind == "potion" and item.id then
+			local base = baseDaPocao(item, mod.byId)
+			local boost = base and base.boost
+			if type(boost) == "table" then
+				local categoria, efeito = nil, nil
+				if tonumber(boost.Mult_Dano) then
+					categoria, efeito = "dano", tonumber(boost.Mult_Dano)
+				elseif tonumber(boost.Mult_Yen) then
+					categoria, efeito = "yen", tonumber(boost.Mult_Yen)
+				end
+				if categoria then
+					local qtd = tonumber(LocalPlayer:GetAttribute("It_" .. tostring(item.id))) or 0
+					if qtd > 0 then
+						table.insert(resultado[categoria], {
+							id = item.id,
+							nome = tostring(item.name or item.id),
+							dur = tonumber(item.dur) or math.huge,
+							efeito = efeito or 0,
+							qtd = qtd,
+						})
+					end
+				end
+			end
+		end
+	end
+	for _, listaCat in pairs(resultado) do
+		table.sort(listaCat, function(a, b)
+			if a.dur ~= b.dur then
+				return a.dur < b.dur
+			end
+			if a.efeito ~= b.efeito then
+				return a.efeito > b.efeito
+			end
+			return tostring(a.id) < tostring(b.id)
+		end)
+	end
+	return resultado
+end
+
+local function escolherPocao(categoria)
+	local disponiveis = listarPocoesDisponiveis()
+	local listaCat = disponiveis[categoria]
+	return listaCat and listaCat[1] or nil
+end
+
+local function usarPocaoCategoria(categoria)
+	local escolha = escolherPocao(categoria)
+	if not escolha then
+		return false, nil, "sem poção de " .. tostring(categoria) .. " no inventário"
+	end
+	if not ItemAction then
+		return false, escolha, "ItemAction não encontrado"
+	end
+	local ok, res = pcall(function()
+		return ItemAction:InvokeServer("use", escolha.id, 1)
+	end)
+	if ok and type(res) == "table" and res.ok then
+		return true, escolha, nil
+	end
+	local motivo
+	if not ok then
+		motivo = tostring(res)
+	elseif type(res) == "table" then
+		motivo = tostring(res.reason or res.ok)
+	else
+		motivo = tostring(res)
+	end
+	return false, escolha, motivo
+end
+
+local function processarPocoesWave10(emTrial)
+	if not emTrial then
+		estado.pocoesWave10Usadas = false
+		return
+	end
+	if (tonumber(estado.sala) or 0) <= 1 then
+		estado.pocoesWave10Usadas = false
+	end
+	if not CONFIG.PocoesWave10 or estado.pocoesWave10Usadas then
+		return
+	end
+	if (tonumber(estado.sala) or 0) ~= 10 then
+		return
+	end
+	estado.pocoesWave10Usadas = true
+	log("Wave 10 (sala 10) alcançada — ativando 1 poção de dano e 1 poção de Yen (menor duração do inventário)")
+	local partes = {}
+	for _, categoria in ipairs({ "dano", "yen" }) do
+		local ok, escolha, motivo = usarPocaoCategoria(categoria)
+		if ok and escolha then
+			table.insert(partes, string.format("%s (%s, %ds)", escolha.nome, tostring(escolha.id), escolha.dur))
+			log(string.format(
+				"Wave 10: usei %s (%s) — duração %ds, efeito +%d%%, restam %s",
+				escolha.nome,
+				tostring(escolha.id),
+				escolha.dur,
+				math.floor(escolha.efeito * 100 + 0.5),
+				tostring(LocalPlayer:GetAttribute("It_" .. tostring(escolha.id)) or 0)
+			))
+		elseif escolha then
+			table.insert(partes, string.format("%s falhou (%s)", escolha.nome, tostring(motivo)))
+			log(string.format("Wave 10: falha ao usar %s (%s): %s", escolha.nome, tostring(escolha.id), tostring(motivo)))
+		else
+			table.insert(partes, "sem poção de " .. categoria)
+			log("Wave 10: nenhuma poção de " .. categoria .. " no inventário")
+		end
+	end
+	estado.pocoesWave10Texto = table.concat(partes, " | ")
+end
+
 local conns = {}
 local function conectar(sinal, fn)
 	table.insert(conns, sinal:Connect(fn))
@@ -144,7 +309,7 @@ if TrialState then
 			estado.fase = a1.phase
 		end
 		if a1.room ~= nil then
-			estado.sala = a1.room
+			estado.sala = tonumber(a1.room) or estado.sala
 		end
 		if a1.result then
 			log("TrialState: resultado recebido")
@@ -823,6 +988,9 @@ local function passo()
 	if emTrial ~= estado.emTrial then
 		if emTrial then
 			log("Entrou na trial!")
+			estado.sala = 0
+			estado.pocoesWave10Usadas = false
+			estado.pocoesWave10Texto = nil
 			estado.salaAtual = nil
 			estado.pontoChao = nil
 			estado.alvoFlutuar = nil
@@ -839,6 +1007,7 @@ local function passo()
 			end
 		else
 			log("Saiu da trial.")
+			estado.pocoesWave10Usadas = false
 			estado.alvoFlutuar = nil
 			estado.pontoChao = nil
 			estado.salaAtual = nil
@@ -878,6 +1047,9 @@ local function passo()
 		end
 		estado.emTrial = emTrial
 	end
+
+	-- Poções automáticas ao chegar na wave 10 (sala 10), mesmo se o AutoTrial estiver desligado
+	processarPocoesWave10(emTrial)
 
 	-- guarda de vez em quando a última posição em pé fora da área da trial
 	-- e mantém atualizado o backup dos personagens equipados (time do jogador)
@@ -1101,6 +1273,8 @@ local API = {
 	salvarEquipados = salvarEquipados,
 	garantirEquipados = garantirEquipados,
 	limparEquipadosSalvos = limparEquipadosSalvos,
+	escolherPocao = escolherPocao,
+	listarPocoes = listarPocoesDisponiveis,
 	destroy = function()
 		estado.rodando = false
 		estado.alvoFlutuar = nil
@@ -1124,4 +1298,4 @@ local API = {
 
 genv.AutoTrial = API
 
-log("carregado. AutoEntrar=" .. tostring(CONFIG.AutoEntrar) .. " TP=" .. tostring(CONFIG.TPEmbacoDoChao) .. " Portal=" .. tostring(CONFIG.AvancarPortal) .. " AutoBotao=" .. tostring(CONFIG.AutoBotao))
+log("carregado. AutoEntrar=" .. tostring(CONFIG.AutoEntrar) .. " TP=" .. tostring(CONFIG.TPEmbacoDoChao) .. " Portal=" .. tostring(CONFIG.AvancarPortal) .. " AutoBotao=" .. tostring(CONFIG.AutoBotao) .. " PocoesWave10=" .. tostring(CONFIG.PocoesWave10))
